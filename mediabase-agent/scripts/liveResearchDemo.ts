@@ -1,11 +1,11 @@
 /**
  * Opt-in research demonstration. Never runs during tests (outside tests/).
  *
- *   npm run research:demo                       dry run: no Gemini call, no network
- *   npm run research:demo:live                  one live Gemini call (needs GEMINI_API_KEY)
+ *   npm run research:demo                       dry run: no provider call, no network
+ *   npm run research:demo:live                  one approved live provider call
  *   npm run research:demo:live -- --field isrc --max-calls 2
  *
- * The recording is fictional; Gemini should normally report insufficient evidence.
+ * The recording is fictional; The provider should normally report insufficient evidence.
  * Nothing is approved, written, or submitted, and live Mediabase is never contacted.
  */
 import { existsSync } from "node:fs";
@@ -13,9 +13,12 @@ import { isDeepStrictEqual } from "node:util";
 import { analyzeMetadataGaps } from "../src/metadata/metadataGapAnalyzer";
 import { buildMetadataResearchTasks, RESEARCH_FIELDS, type ResearchField } from "../src/metadata/metadataResearch";
 import { importOrchardCsv } from "../src/metadata/orchardImporter";
-import { createGeminiResearchProviderFromEnv, GeminiConfigurationError } from "../src/research/geminiResearchProvider";
+import { GeminiConfigurationError } from "../src/research/geminiResearchProvider";
 import { ResearchLimitsError, runMetadataResearch } from "../src/research/researchOrchestrator";
 import { parseApprovedSources, SourceVerifier, SourceVerifierConfigurationError } from "../src/research/sourceVerifier";
+
+import { createResearchProviderFromEnv, ResearchProviderConfigurationError } from "../src/research/researchProviderFactory";
+import { OpenAIConfigurationError } from "../src/research/openaiResearchProvider";
 
 const HARD_CALL_CAP = 3;
 
@@ -49,7 +52,7 @@ async function main(): Promise<void> {
   const result = await runMetadataResearch([task], live
     ? {
         mode: "live",
-        provider: createGeminiResearchProviderFromEnv(process.env),
+        provider: createResearchProviderFromEnv(process.env),
         verifier: new SourceVerifier({ approvedSources }),
         limits: { maxTasks: 1, maxProviderCalls: maxCalls, maxRetries: Math.min(1, maxCalls - 1) }
       }
@@ -73,12 +76,12 @@ async function main(): Promise<void> {
   const unchanged = isDeepStrictEqual(record, before);
   console.log(`\nRecord unchanged: ${unchanged}; approvalStatus: ${record.approvalStatus}; live Mediabase contacted: false`);
   if (!unchanged) process.exitCode = 1;
-  if (!live) console.log("Dry run only. Re-run with `npm run research:demo:live` to make one budgeted Gemini call.");
+  if (!live) console.log("Dry run only. Re-run with `npm run research:demo:live` to make one approved budgeted provider call.");
 }
 
 main().catch((error: unknown) => {
   // Our own configuration messages never contain the key; anything else stays generic.
-  const known = error instanceof DemoError || error instanceof GeminiConfigurationError ||
+  const known = error instanceof OpenAIConfigurationError || error instanceof ResearchProviderConfigurationError || error instanceof DemoError || error instanceof GeminiConfigurationError ||
     error instanceof SourceVerifierConfigurationError || error instanceof ResearchLimitsError;
   console.error(known ? error.message : "Research demo failed. Check configuration and try again.");
   process.exitCode = 1;
