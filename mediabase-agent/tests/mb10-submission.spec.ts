@@ -1,4 +1,4 @@
-import { expect, test, type Browser, type TestInfo } from "@playwright/test";
+import { expect, test, type Browser, type Page, type TestInfo } from "@playwright/test";
 import { promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -336,6 +336,8 @@ test.describe("MB-10 end-to-end submission", () => {
     expect(result.ok && result.explanations).toEqual(["Advisory: the difference looks harmless."]);
     expect(explained).toEqual(["FIELD_VALUE_MISMATCH"]);
     expect(e.server.requests()).toEqual([]);
+    expect(e.pages.opened).toBe(1);
+    expect(e.sleeps).toEqual([]); // A typed integrity mismatch is never a browser retry.
     const status = await c.status(recordingId);
     expect(status.ok && status.entry.attempts.at(-1)).toMatchObject({ status: "PREFLIGHT_FAILED", networkRequestSent: false, errorCode: "PREFLIGHT_MISMATCH" });
   });
@@ -390,6 +392,218 @@ test.describe("MB-10 end-to-end submission", () => {
     expect(failed.ok && [failed.status, failed.attempts]).toEqual(["FAILED", 3]);
     expect(failed.ok && failed.exceptions.map((item) => `${item.code}:${item.kind}`)).toEqual(["TRANSPORT_RETRY_EXHAUSTED:RECOVERABLE"]);
     expect(e.server.receipts().map((item) => item.submissionId)).toEqual([ok.ok ? ok.submissionId : ""]);
+  });
+
+  test("browser opening failures are journaled and retried before a single upload", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    const c = e.coordinator();
+    const { recordingId } = await readySong(e, c);
+    let opens = 0;
+    const result = await c.submit(recordingId, { openPage: async () => {
+      if (++opens < 3) throw new Error("Target page, context or browser has been closed");
+      return e.pages.open();
+    } });
+    expect(result.ok && [result.status, result.attempts]).toEqual(["SUBMITTED", 1]);
+    expect(opens).toBe(3);
+    expect(e.sleeps).toEqual([250, 1000]);
+    const persisted = await e.coordinator().status(recordingId);
+    expect(persisted.ok && persisted.entry.attempts.map(a => [a.status, a.networkRequestSent])).toEqual([
+      ["RETRYABLE_FAILURE", false], ["RETRYABLE_FAILURE", false], ["STARTED", true], ["SUBMITTED", true]
+    ]);
+    expect(e.server.requests()).toHaveLength(1);
+    const again = await e.coordinator().submit(recordingId, { openPage: e.pages.open });
+    expect(again.ok && again.alreadySubmitted).toBe(true);
+    expect(e.server.receipts()).toHaveLength(1);
+  });
+
+  test("browser retry exhaustion is persisted and the next queued recording still submits", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    const c = e.coordinator();
+    const first = await readySong(e, c);
+    const second = await readySong(e, c, { track: "Second Fictional Song", artist: "Fictional Artist", isrc: "USAAA2600011" },
+      { ...SONG_TAGS, title: "Second Fictional Song", isrc: "USAAA2600011" }, "second-fictional-song.wav");
+    let opens = 0;
+    const results = await c.processQueue([first.recordingId, second.recordingId], { openPage: async () => {
+      if (++opens <= 3) throw new Error("Protocol error: browser disconnected");
+      return e.pages.open();
+    } });
+    expect(results.map(r => r.ok && r.status)).toEqual(["PREFLIGHT_FAILED", "SUBMITTED"]);
+    expect(opens).toBe(4);
+    const persisted = await e.coordinator().status(first.recordingId);
+    expect(persisted.ok && persisted.entry.attempts.map(a => a.errorCode)).toEqual([
+      "BROWSER_PREPARATION_FAILED", "BROWSER_PREPARATION_FAILED", "BROWSER_RETRIES_EXHAUSTED"
+    ]);
+    expect(persisted.ok && persisted.entry.attempts.every(a => !a.networkRequestSent)).toBe(true);
+    expect(e.server.requests()).toHaveLength(1);
+  });
+
+  test("a transient form-read timeout retries on a fresh page without changing approval", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser);
+    let fills = 0;
+    const c = e.coordinator({ afterFormFilled: async () => {
+      if (++fills === 1) { const failure = new Error("fixture timeout"); failure.name = "TimeoutError"; throw failure; }
+    } });
+    const { recordingId } = await readySong(e, c);
+    const result = await c.submit(recordingId, { openPage: e.pages.open });
+    expect(result.ok && result.status).toBe("SUBMITTED");
+    expect(e.pages.opened).toBe(2);
+    expect(e.server.requests()).toHaveLength(1);
+    const persisted = await c.status(recordingId);
+    expect(persisted.ok && persisted.entry.approvals).toHaveLength(1);
+    expect(persisted.ok && persisted.entry.attempts[0]).toMatchObject({ status: "RETRYABLE_FAILURE", networkRequestSent: false });
+  });
+
+  test("a retry revalidates changed audio and never sends using stale approval", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser);
+    const c = e.coordinator();
+    const { recordingId, wav } = await readySong(e, c);
+    let opens = 0;
+    const result = await c.submit(recordingId, { openPage: async () => {
+      opens++;
+      await fs.writeFile(wav, Buffer.from("changed fixture audio"));
+      throw new Error("Target page, context or browser has been closed");
+    } });
+    expect(result.ok && result.status).toBe("NEEDS_ATTENTION");
+    expect(opens).toBe(1);
+    expect(e.server.requests()).toEqual([]);
+    const persisted = await c.status(recordingId);
+    expect(persisted.ok && persisted.entry.attempts).toHaveLength(1);
+  });
+
+  test("cleanup errors are journaled without resending a confirmed upload or stopping the queue", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    const c = e.coordinator();
+    const first = await readySong(e, c);
+    const second = await readySong(e, c, { track: "Second Fictional Song", artist: "Fictional Artist", isrc: "USAAA2600011" },
+      { ...SONG_TAGS, title: "Second Fictional Song", isrc: "USAAA2600011" }, "second-fictional-song.wav");
+    let opens = 0;
+    const results = await c.processQueue([first.recordingId, second.recordingId], { openPage: async () => {
+      const page = await e.pages.open();
+      if (++opens === 1) {
+        const close = page.close.bind(page);
+        page.close = async () => { await close(); throw new Error("Protocol error during cleanup"); };
+      }
+      return page;
+    } });
+    expect(results.map(r => r.ok && r.status)).toEqual(["SUBMITTED", "SUBMITTED"]);
+    const persisted = await e.coordinator().status(first.recordingId);
+    expect(persisted.ok && persisted.entry.statusHistory.some(h => h.reason === "BROWSER_CLEANUP_FAILED")).toBe(true);
+    expect(persisted.ok && persisted.entry.warnings.map(w => w.code)).toContain("BROWSER_CLEANUP_FAILED");
+    expect(e.server.requests()).toHaveLength(2);
+    await e.coordinator().processQueue([first.recordingId, second.recordingId], { openPage: e.pages.open });
+    expect(e.server.requests()).toHaveLength(2);
+  });
+
+  test("an exception after an actual upload requires reconciliation while the next record continues", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    const c = e.coordinator();
+    const first = await readySong(e, c);
+    const second = await readySong(e, c, { track: "Second Fictional Song", artist: "Fictional Artist", isrc: "USAAA2600011" },
+      { ...SONG_TAGS, title: "Second Fictional Song", isrc: "USAAA2600011" }, "second-fictional-song.wav");
+    let opens = 0;
+    const results = await c.processQueue([first.recordingId, second.recordingId], { openPage: async () => {
+      const page = await e.pages.open();
+      if (++opens !== 1) return page;
+      return new Proxy(page, { get(target, property) {
+        if (property === "locator") return (...args: Parameters<Page["locator"]>) => {
+          const locator = target.locator(...args);
+          if (args[0] !== "#submit") return locator;
+          return new Proxy(locator, { get(l, key) {
+            if (key === "click") return async (...clickArgs: Parameters<typeof locator.click>) => {
+              await l.click(...clickArgs);
+              await expect.poll(() => e.server.receipts().length).toBe(1);
+              throw new Error("Protocol error after send");
+            };
+            const value = Reflect.get(l, key);
+            return typeof value === "function" ? value.bind(l) : value;
+          } });
+        };
+        const value = Reflect.get(target, property);
+        return typeof value === "function" ? value.bind(target) : value;
+      } });
+    } });
+    expect(results.map(r => r.ok && r.status)).toEqual(["OUTCOME_UNKNOWN", "SUBMITTED"]);
+    const restarted = e.coordinator();
+    await restarted.submit(first.recordingId, { openPage: e.pages.open });
+    expect(e.server.requests()).toHaveLength(2);
+    const reconciled = await restarted.reconcile(first.recordingId);
+    expect(reconciled.ok && reconciled.result).toBe("FOUND");
+    const again = await restarted.submit(first.recordingId, { openPage: e.pages.open });
+    expect(again.ok && again.alreadySubmitted).toBe(true);
+    expect(e.server.duplicateDeliveries()).toBe(0);
+    expect(e.server.requests()).toHaveLength(2);
+  });
+
+  test("an unexpected pre-send error is journaled and does not stop the queue", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    let fail = false;
+    const c = e.coordinator({ reviewStore: {
+      ...e.stores.open().reviewStore,
+      loadCombined: async id => {
+        if (fail) { fail = false; throw new Error("fixture operational error"); }
+        return e.stores.open().reviewStore.loadCombined(id);
+      }
+    } });
+    const first = await readySong(e, c);
+    const second = await readySong(e, c, { track: "Second Fictional Song", artist: "Fictional Artist", isrc: "USAAA2600011" },
+      { ...SONG_TAGS, title: "Second Fictional Song", isrc: "USAAA2600011" }, "second-fictional-song.wav");
+    fail = true;
+    const results = await c.processQueue([first.recordingId, second.recordingId], { openPage: e.pages.open });
+    expect(!results[0].ok && results[0].code).toBe("UNEXPECTED_SUBMISSION_ERROR");
+    expect(results[1].ok && results[1].status).toBe("SUBMITTED");
+    const persisted = await e.coordinator().status(first.recordingId);
+    expect(persisted.ok && persisted.entry.statusHistory.at(-1)?.reason).toBe("UNEXPECTED_SUBMISSION_ERROR");
+    expect(e.server.requests()).toHaveLength(1);
+  });
+
+  test("a recovery journal write failure prevents retry but does not stop another record", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    const ledger = e.stores.open().ledger;
+    const c = e.coordinator({ ledger: { ...ledger, async transact(id, destination, task) {
+      return ledger.transact(id, destination, tx => task({ loaded: tx.loaded, write: async next => {
+        if (next.attempts.at(-1)?.errorCode === "BROWSER_PREPARATION_FAILED") {
+          return { ok: false, code: "STORAGE_ERROR", message: "fixture journal outage" };
+        }
+        return tx.write(next);
+      } }));
+    } } });
+    const first = await readySong(e, c);
+    const second = await readySong(e, c, { track: "Second Fictional Song", artist: "Fictional Artist", isrc: "USAAA2600011" },
+      { ...SONG_TAGS, title: "Second Fictional Song", isrc: "USAAA2600011" }, "second-fictional-song.wav");
+    let opens = 0;
+    const results = await c.processQueue([first.recordingId, second.recordingId], { openPage: async () => {
+      if (++opens === 1) throw new Error("Target page, context or browser has been closed");
+      return e.pages.open();
+    } });
+    expect(!results[0].ok && results[0].code).toBe("LEDGER_STORAGE_ERROR");
+    expect(results[1].ok && results[1].status).toBe("SUBMITTED");
+    expect(opens).toBe(2);
+    expect(e.sleeps).toEqual([]);
+    expect(e.server.requests()).toHaveLength(1);
+  });
+
+  test("an unexpected receipt-lookup error is journaled as unknown and reconciled without a resend", async ({ browser }, testInfo) => {
+    const e = await env(testInfo, browser, "json");
+    const destination = localMockDestination(e.server.baseUrl);
+    let lookups = 0;
+    const c = e.coordinator({ destination: { ...destination, lookupReceipt: async id => {
+      if (++lookups === 1) throw new Error("fixture receipt lookup failure");
+      return destination.lookupReceipt(id);
+    } } });
+    const first = await readySong(e, c);
+    const second = await readySong(e, c, { track: "Second Fictional Song", artist: "Fictional Artist", isrc: "USAAA2600011" },
+      { ...SONG_TAGS, title: "Second Fictional Song", isrc: "USAAA2600011" }, "second-fictional-song.wav");
+    const results = await c.processQueue([first.recordingId, second.recordingId], { openPage: e.pages.open });
+    expect(!results[0].ok && results[0].code).toBe("UNEXPECTED_SUBMISSION_ERROR");
+    expect(results[1].ok && results[1].status).toBe("SUBMITTED");
+    const persisted = await e.coordinator().status(first.recordingId);
+    expect(persisted.ok && persisted.entry.status).toBe("OUTCOME_UNKNOWN");
+    expect(persisted.ok && persisted.entry.attempts.at(-1)).toMatchObject({ status: "OUTCOME_UNKNOWN", networkRequestSent: true });
+    await c.submit(first.recordingId, { openPage: e.pages.open });
+    expect(e.server.requests()).toHaveLength(2);
+    const reconciled = await c.reconcile(first.recordingId);
+    expect(reconciled.ok && reconciled.result).toBe("FOUND");
+    expect(e.server.duplicateDeliveries()).toBe(0);
   });
 
   test("an ambiguous outcome after receipt never triggers a blind duplicate and is reconciled", async ({ browser }, testInfo) => {

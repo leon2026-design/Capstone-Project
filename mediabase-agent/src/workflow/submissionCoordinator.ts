@@ -218,6 +218,13 @@ const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const SERVER_CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 
+/** Only operational browser failures are eligible for a fresh, pre-send attempt. */
+function retryableBrowserFailure(failure: unknown): boolean {
+  if (!(failure instanceof Error)) return false;
+  return failure.name === "TimeoutError" ||
+    /Target (?:page, context or browser has been closed|closed)|Protocol error|browser.*(?:closed|disconnected)|net::ERR_(?:CONNECTION|TIMED_OUT)|NS_ERROR_(?:NET|CONNECTION)/i.test(failure.message);
+}
+
 function isLedgerError(value: unknown): value is LedgerError {
   return typeof value === "object" && value !== null && (value as LedgerError).ok === false &&
     typeof (value as LedgerError).code === "string" && !("recordingId" in value);
@@ -588,7 +595,7 @@ export function createSubmissionCoordinator(options: SubmissionCoordinatorOption
     expected: ExpectedFormState,
     local: CoordinatorTimings,
     beforeSend: () => Promise<void>
-  ): Promise<{ stage: "FILL"; message: string } | { stage: "PREFLIGHT"; failures: PreflightFailure[]; explanations: string[] } | { stage: "SENT"; result: PageResult }> {
+  ): Promise<{ stage: "FILL"; message: string; retryable: boolean } | { stage: "PREFLIGHT"; failures: PreflightFailure[]; explanations: string[] } | { stage: "SENT"; result: PageResult }> {
     const guard = await installLoopbackNetworkGuard(page);
     try {
       await time("formFill", local, async () => {
@@ -612,13 +619,13 @@ export function createSubmissionCoordinator(options: SubmissionCoordinatorOption
         await options.afterFormFilled?.(page);
       });
     } catch (failure) {
-      return { stage: "FILL", message: failure instanceof Error ? failure.message.split("\n")[0] : String(failure) };
+      return { stage: "FILL", message: failure instanceof Error ? failure.message.split("\n")[0] : String(failure), retryable: retryableBrowserFailure(failure) };
     }
     let preflight;
     try {
       preflight = await time("preflight", local, () => runFormPreflight(page, expected, { explainer: options.explainer }));
     } catch (failure) {
-      return { stage: "FILL", message: `Preflight could not read the form: ${failure instanceof Error ? failure.message.split("\n")[0] : String(failure)}` };
+      return { stage: "FILL", message: `Preflight could not read the form: ${failure instanceof Error ? failure.message.split("\n")[0] : String(failure)}`, retryable: retryableBrowserFailure(failure) };
     }
     if (!preflight.ok) return { stage: "PREFLIGHT", failures: preflight.failures, explanations: preflight.explanations };
     if (guard.blocked.length > 0) {
@@ -692,6 +699,19 @@ export function createSubmissionCoordinator(options: SubmissionCoordinatorOption
     let networkAttempts = 0;
 
     for (let attemptNumber = 1; attemptNumber <= policy.maxAttempts; attemptNumber += 1) {
+      if (attemptNumber > 1) {
+        // Re-read approval, metadata and audio after backoff, before opening another page.
+        const refreshed = await evaluateLocked(ctx, local);
+        if (!refreshed.report?.prepared || ctx.entry!.status !== "READY") return done({ attempts: networkAttempts });
+        if (refreshed.report.prepared.contentFingerprint !== prepared.contentFingerprint ||
+          refreshed.report.prepared.submissionId !== prepared.submissionId) {
+          await ctx.commit({ status: "NEEDS_ATTENTION", reason: "APPROVAL_STALE", exceptions: [{
+            code: "APPROVAL_STALE", kind: "INTEGRITY", field: null,
+            message: "The approved submission changed during recovery; review it before submitting."
+          }] });
+          return done({ attempts: networkAttempts });
+        }
+      }
       const attemptId = `${prepared.submissionId}:${new Set(ctx.entry!.attempts.map((item) => item.attemptId)).size + 1}`;
       const startedAt = now().toISOString();
       const attempt = (status: AttemptStatus, extra: Partial<Omit<SubmissionAttemptEvent, "sequence">> = {}): Omit<SubmissionAttemptEvent, "sequence"> => ({
@@ -711,25 +731,59 @@ export function createSubmissionCoordinator(options: SubmissionCoordinatorOption
         ...extra
       });
       await ctx.commit({ status: "FILLING_FORM" });
-      const page = await openPage();
-      let sent;
+      let page: Page | undefined;
+      let mayHaveSent = false;
+      let sent: Awaited<ReturnType<typeof fillAndSubmitOnce>>;
       try {
+        page = await openPage();
         sent = await fillAndSubmitOnce(page, prepared, expected, local, async () => {
           await ctx.commit({ status: "SUBMITTING", attempts: [attempt("STARTED", { networkRequestSent: true })] });
+          mayHaveSent = true; // A durable STARTED event must precede any possible click.
           networkAttempts += 1;
           count("networkAttempts");
         });
+      } catch (failure) {
+        if (failure instanceof CoordinatorFailure) throw failure; // Never retry a journal failure.
+        if (mayHaveSent) {
+          await ctx.commit({
+            status: "OUTCOME_UNKNOWN", reason: "BROWSER_SUBMISSION_INTERRUPTED",
+            exceptions: [{ code: "RECONCILIATION_REQUIRED", kind: "RECOVERABLE", field: null,
+              message: "The browser failed after submission may have started; reconcile before sending again." }],
+            attempts: [attempt("OUTCOME_UNKNOWN", { networkRequestSent: true, errorCode: "BROWSER_SUBMISSION_INTERRUPTED" })]
+          });
+          count("outcomeUnknown");
+          return done({ attempts: networkAttempts });
+        }
+        sent = { stage: "FILL", message: "Browser preparation failed before submission.", retryable: retryableBrowserFailure(failure) };
       } finally {
-        await page.close().catch(() => undefined);
+        if (page) {
+          try { await page.close(); }
+          catch {
+            count("browserCleanupFailures");
+            await ctx.commit({ status: ctx.entry!.status, reason: "BROWSER_CLEANUP_FAILED",
+              warnings: [...ctx.entry!.warnings, { code: "BROWSER_CLEANUP_FAILED", kind: "RECOVERABLE", field: null,
+                message: "Browser cleanup failed; submission and receipt state are preserved. No resend was attempted." }] });
+          }
+        }
       }
 
       if (sent.stage === "FILL") {
         count("formFillFailures");
+        if (sent.retryable && attemptNumber < policy.maxAttempts) {
+          await ctx.commit({ status: "READY", reason: "BROWSER_RETRY_SCHEDULED",
+            exceptions: [{ code: "BROWSER_PREPARATION_FAILED", kind: "RECOVERABLE", field: null,
+              message: "A transient browser failure occurred before submission; a bounded fresh-page retry is scheduled." }],
+            attempts: [attempt("RETRYABLE_FAILURE", { errorCode: "BROWSER_PREPARATION_FAILED" })] });
+          count("browserRetries");
+          await sleep(policy.retryDelaysMs[Math.min(attemptNumber - 1, policy.retryDelaysMs.length - 1)] ?? 0);
+          continue;
+        }
         await ctx.commit({
           status: "PREFLIGHT_FAILED",
           reason: "FORM_FILL_FAILED",
-          exceptions: [{ code: "FORM_FILL_FAILED", kind: "RECOVERABLE", field: null, message: redactResearchText(sent.message) }],
-          attempts: [attempt("PREFLIGHT_FAILED", { errorCode: "FORM_FILL_FAILED" })]
+          exceptions: [{ code: sent.retryable ? "BROWSER_RETRIES_EXHAUSTED" : "FORM_FILL_FAILED", kind: "RECOVERABLE", field: null,
+            message: sent.retryable ? "Browser recovery attempts were exhausted before submission; the queue may continue." : redactResearchText(sent.message) }],
+          attempts: [attempt("PREFLIGHT_FAILED", { errorCode: sent.retryable ? "BROWSER_RETRIES_EXHAUSTED" : "FORM_FILL_FAILED" })]
         });
         return done({ attempts: networkAttempts });
       }
@@ -939,7 +993,27 @@ export function createSubmissionCoordinator(options: SubmissionCoordinatorOption
       inFlight.add(recordingId);
       const local: CoordinatorTimings = {};
       try {
-        return await locked<SubmitOutcome>(recordingId, (ctx) => submitLocked(ctx, openPage, local));
+        return await locked<SubmitOutcome>(recordingId, async (ctx) => {
+          try { return await submitLocked(ctx, openPage, local); }
+          catch (failure) {
+            if (failure instanceof CoordinatorFailure || !ctx.entry) throw failure;
+            // Other operational failures are journaled without guessing whether a sent upload succeeded.
+            const status = ctx.entry.status === "SUBMITTED" ? "SUBMITTED" :
+              ctx.entry.status === "SUBMITTING" || ctx.entry.status === "OUTCOME_UNKNOWN" ? "OUTCOME_UNKNOWN" : "FAILED";
+            const started = [...ctx.entry.attempts].reverse().find(a => a.status === "STARTED");
+            await ctx.commit({ status, reason: "UNEXPECTED_SUBMISSION_ERROR",
+              attempts: status === "OUTCOME_UNKNOWN" && started ? [{ ...started, status: "OUTCOME_UNKNOWN",
+                finishedAt: now().toISOString(), errorCode: "UNEXPECTED_SUBMISSION_ERROR" }] : [],
+              ...(status === "SUBMITTED" ? { warnings: [...ctx.entry.warnings, {
+                code: "UNEXPECTED_SUBMISSION_ERROR", kind: "RECOVERABLE" as const, field: null,
+                message: "An operational error occurred after confirmation; the verified submission is preserved."
+              }] } : { exceptions: [{ code: status === "OUTCOME_UNKNOWN" ? "RECONCILIATION_REQUIRED" : "UNEXPECTED_SUBMISSION_ERROR",
+                kind: "RECOVERABLE" as const, field: null,
+                message: status === "OUTCOME_UNKNOWN" ? "An operational error interrupted a possible submission; reconcile before resending." :
+                  "An unexpected operational error was journaled. This record requires inspection; the queue may continue." }] }) });
+            return error(recordingId, "UNEXPECTED_SUBMISSION_ERROR", "An operational error was journaled; inspect this record before retrying.");
+          }
+        });
       } finally {
         inFlight.delete(recordingId);
       }
