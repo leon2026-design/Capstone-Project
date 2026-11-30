@@ -1,0 +1,2 @@
+# Local test receipts may contain private sample diagnostics; never commit them.
+/.suite-results/

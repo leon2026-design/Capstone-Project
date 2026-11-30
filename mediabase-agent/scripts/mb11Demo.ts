@@ -34,10 +34,12 @@ const sha256 = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex
 async function main(): Promise<void> {
   const keep = process.argv.includes("--keep");
   const directory = await fs.mkdtemp(join(tmpdir(), "mediabase-mb11-demo-"));
-  const server = await startMockMediabaseServer();
-  const browser = await chromium.launch();
+  let server: Awaited<ReturnType<typeof startMockMediabaseServer>> | undefined;
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const started = performance.now();
   try {
+    const activeServer = server = await startMockMediabaseServer();
+    const activeBrowser = browser = await chromium.launch();
     const storage = stores("json", directory);
     const preparationStore = createAudioPreparationStore(
       createJsonFileReviewStorage(join(directory, "preparations")), { integrityKey: MB10_KEY }
@@ -49,7 +51,7 @@ async function main(): Promise<void> {
         clientMetadataContract: technicalContract,
         namingProfile: SPONSOR_TITLE_NAMING_PROFILE,
         policy: { allowUploadRename: true },
-        destination: localMockDestination(server.baseUrl), workflow: workflowOptions
+        destination: localMockDestination(activeServer.baseUrl), workflow: workflowOptions
       });
     };
 
@@ -119,9 +121,9 @@ async function main(): Promise<void> {
     }
 
     const resumed = openCoordinator();
-    const outcomes = await resumed.processQueue(recordingIds, { openPage: () => browser.newPage() });
+    const outcomes = await resumed.processQueue(recordingIds, { openPage: () => activeBrowser.newPage() });
     assert.ok(outcomes.slice(0, 2).every((item) => item.ok && item.status === "SUBMITTED"));
-    const receipts = await Promise.all(server.receipts().map(async (receipt) => {
+    const receipts = await Promise.all(activeServer.receipts().map(async (receipt) => {
       const match = [...artifacts.entries()].find(([, artifact]) => artifact.uploadFileName === receipt.files[0]?.fileName);
       assert.ok(match);
       const [recordingId, artifact] = match;
@@ -135,10 +137,10 @@ async function main(): Promise<void> {
     }));
     assert.equal(receipts.length, 2);
     assert.ok(receipts.every((receipt) => receipt.sha256MatchesPrepared));
-    const repeated = await resumed.processQueue(recordingIds, { openPage: () => browser.newPage() });
+    const repeated = await resumed.processQueue(recordingIds, { openPage: () => activeBrowser.newPage() });
     assert.ok(repeated.slice(0, 2).every((item) => item.ok && item.alreadySubmitted));
-    assert.equal(server.receipts().length, 2);
-    assert.equal(server.requests().length, 2);
+    assert.equal(activeServer.receipts().length, 2);
+    assert.equal(activeServer.requests().length, 2);
     for (let index = 0; index < sourcePaths.length; index += 1) {
       assert.equal(sha256(await fs.readFile(sourcePaths[index])), sourceHashes[index]);
     }
@@ -175,9 +177,11 @@ async function main(): Promise<void> {
       note: "A local mock receipt is not a live Mediabase confirmation."
     }, null, 2));
   } finally {
-    await browser.close();
-    await server.close();
-    if (!keep) await fs.rm(directory, { recursive: true, force: true });
+    try { await browser?.close(); }
+    finally {
+      try { await server?.close(); }
+      finally { if (!keep) await fs.rm(directory, { recursive: true, force: true }); }
+    }
   }
 }
 
