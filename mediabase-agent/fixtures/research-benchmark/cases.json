@@ -1,0 +1,117 @@
+{
+  "_documentation": "Synthetic test cases with fictional recordings and simulated source evidence. These cases check how the existing research workflow verifies evidence, handles conflicts, and preserves human review. They do not measure actual OpenAI or Gemini research accuracy, latency, or API costs. Live provider evaluation remains pending approval.",
+  "cohortId": "mediabase-synthetic-contract-v1",
+  "kind": "SYNTHETIC_OFFLINE_ONLY",
+  "recording": {
+    "artist": "Mara Quill",
+    "title": "Glass Coast",
+    "version": "Radio Edit",
+    "albumTitle": "Low Tide Atlas"
+  },
+  "cases": [
+    {
+      "id": "B01",
+      "description": "Official label stated for the exact release",
+      "field": "label",
+      "expectedOutcome": "PROPOSED",
+      "expectedValue": "Fictional Harbor Records",
+      "category": "official-label",
+      "url": "https://benchmark-source.example/b01",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. Label: Fictional Harbor Records",
+      "claimValue": "Fictional Harbor Records",
+      "claimQuote": "Label: Fictional Harbor Records",
+      "conflictRequiresHumanResolution": false
+    },
+    {
+      "id": "B02",
+      "description": "ISRC stated for the exact remix",
+      "field": "isrc",
+      "expectedOutcome": "PROPOSED",
+      "expectedValue": "USAAA2600001",
+      "category": "identifier-registry",
+      "url": "https://benchmark-source.example/b02",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. ISRC: USAAA2600001",
+      "claimValue": "USAAA2600001",
+      "claimQuote": "ISRC: USAAA2600001",
+      "conflictRequiresHumanResolution": false
+    },
+    {
+      "id": "B03",
+      "description": "Full recording release date explicitly stated",
+      "field": "officialReleaseDate",
+      "expectedOutcome": "PROPOSED",
+      "expectedValue": "06/05/2026",
+      "category": "official-artist",
+      "url": "https://benchmark-source.example/b03",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. Release date: 06/05/2026",
+      "claimValue": "06/05/2026",
+      "claimQuote": "Release date: 06/05/2026",
+      "conflictRequiresHumanResolution": false
+    },
+    {
+      "id": "B04",
+      "description": "Conflicting ISRCs require human resolution",
+      "field": "isrc",
+      "expectedOutcome": "CONFLICTING_EVIDENCE",
+      "expectedValue": null,
+      "category": "identifier-registry",
+      "url": "https://benchmark-source.example/b04",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. ISRC: USAAA2600001",
+      "claimValue": "USAAA2600001",
+      "claimQuote": "ISRC: USAAA2600001",
+      "conflictRequiresHumanResolution": true
+    },
+    {
+      "id": "B05",
+      "description": "Source identifies a different remix",
+      "field": "isrc",
+      "expectedOutcome": "INSUFFICIENT_EVIDENCE",
+      "expectedValue": null,
+      "category": "identifier-registry",
+      "url": "https://benchmark-source.example/b05",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Extended Mix. ISRC: USAAA2600001",
+      "claimValue": "USAAA2600001",
+      "claimQuote": "ISRC: USAAA2600001",
+      "conflictRequiresHumanResolution": false
+    },
+    {
+      "id": "B06",
+      "description": "Quoted claim is absent from the source page",
+      "field": "label",
+      "expectedOutcome": "INSUFFICIENT_EVIDENCE",
+      "expectedValue": null,
+      "category": "official-label",
+      "url": "https://benchmark-source.example/b06",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. Label information is not published.",
+      "claimValue": "Fictional Harbor Records",
+      "claimQuote": "Label: Fictional Harbor Records",
+      "conflictRequiresHumanResolution": false
+    },
+    {
+      "id": "B07",
+      "description": "Claim comes from a source outside the approved list",
+      "field": "label",
+      "expectedOutcome": "INSUFFICIENT_EVIDENCE",
+      "expectedValue": null,
+      "category": "official-label",
+      "url": "https://unapproved.example/b07",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. Label: Fictional Harbor Records",
+      "claimValue": "Fictional Harbor Records",
+      "claimQuote": "Label: Fictional Harbor Records",
+      "conflictRequiresHumanResolution": false
+    },
+    {
+      "id": "B08",
+      "description": "Year-only source cannot establish a full release date",
+      "field": "officialReleaseDate",
+      "expectedOutcome": "INSUFFICIENT_EVIDENCE",
+      "expectedValue": null,
+      "category": "official-artist",
+      "url": "https://benchmark-source.example/b08",
+      "pageText": "Glass Coast by Mara Quill. Album: Low Tide Atlas. Version: Radio Edit. Release year: 2026.",
+      "claimValue": "06/05/2026",
+      "claimQuote": "Release date: 06/05/2026",
+      "conflictRequiresHumanResolution": false
+    }
+  ]
+}
