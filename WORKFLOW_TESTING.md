@@ -90,6 +90,12 @@ cleanup; use normal completion so finally blocks execute.
 
 ## Environment and PR #35 audit — November 30, 2026
 
+The following records the initial inspection. Subsequently #36 and #35 were
+merged into main; #35 includes journaled, bounded browser recovery (`8b24f1f`).
+This branch now integrates that main state. See `WORKFLOW_TEST_RESULTS.md` and
+`mediabase-agent/SUBMISSION_RECOVERY.md` for later validation. Historical
+browser failures remain documented; production compatibility is not established.
+
 - Starting checkout: `feature/mos-test-console`, `ab69bff`; existing console files
   and private clasp configuration were uncommitted. They were preserved.
 - Review checkout: isolated `codex/repeatable-suite-tests`, based on PR tip

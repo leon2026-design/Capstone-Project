@@ -1,5 +1,38 @@
 # Validation receipt — November 30, 2026
 
+## Recovery integration update
+
+This branch now includes PR #35 merge `00a65e0`, with recovery fix `8b24f1f`.
+Recognized pre-send browser failures are journaled and retried within the existing
+three-attempt default budget, with approval/audio revalidated before retry.
+Exhaustion and other per-record errors do not stop the queue. Cleanup errors
+are journaled; possible sends require receipt reconciliation and are never
+blindly resent. Journal-write failures fail closed. See
+`mediabase-agent/SUBMISSION_RECOVERY.md` for the nine injected-failure cases
+and their validation. This is application recovery, not an upstream Firefox fix.
+
+The original results below are retained as historical evidence. They do not
+describe the latest recovery implementation. Real-file year-tag compatibility
+remains a separate blocked follow-up; no production behavior is certified.
+
+Final combined validation (source merge `db83974`, before documentation-only updates):
+
+| Check | Result |
+|---|---|
+| Marketing full | 206 passed, 0 failed, 0 skipped |
+| TypeScript | Passed |
+| Complete Mediabase, Chromium / Firefox / WebKit | 353 unique cases; 1,056 non-skipped executions passed, 0 failed; 3 scheduled Windows symlink skips |
+| Mock preparation, approval, receipt and duplicate-prevention demo | Passed |
+
+Private receipt: `.suite-results/run-xAEV5w/result.json`. These counts already
+include the nine new recovery cases; do not add their focused executions to
+unique coverage. All checks passed with retries disabled. The runner's overall
+`PARTIAL` status is expected: `market-to-audio` remains `NOT_IMPLEMENTED`, and
+real-sample/production compatibility was not executed. No paid APIs or Google
+resource writes occurred. A development merge does not enable those operations.
+
+## Initial validation before recovery
+
 Implementation checkout: `codex/repeatable-suite-tests`, based on PR #35 tip
 `4f893ab3c3c865ad1ff139b952da74b5949c39d1`. Validation was performed before
 committing; see Git history for subsequent publication.
@@ -7,7 +40,7 @@ All research providers were fixtures/mocks. Browser submission used the
 loopback mock. There were no paid calls, production submissions, Google
 resource changes, deployments or installed triggers.
 
-| Check | Most recent result | Evidence (local ignored receipts) |
+| Check | Result at initial validation | Evidence (local ignored receipts) |
 |---|---|---|
 | Market quick | 95 passed, 0 failed, 0 skipped | `.suite-results/run-aRRVTD/result.json` |
 | Market full | 206 passed, 0 failed, 0 skipped | `.suite-results/run-8oCRfv/result.json` |
