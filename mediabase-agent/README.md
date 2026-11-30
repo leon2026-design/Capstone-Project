@@ -1267,8 +1267,14 @@ cannot unblock the recording.
   `ambiguous-after-receipt`.
 
 Retry rules:
-- **Retried automatically.** Only an explicit "stored nothing, retryable"
-  response (503 or 429) is retried, up to `maxAttempts` (default 3) with
+- **Retried automatically before sending.** Recognized browser closure,
+  protocol, connection and timeout errors use a fresh page, with approval and
+  audio revalidated before retry. Retry events are journaled before backoff.
+  Exhaustion produces `PREFLIGHT_FAILED` / `BROWSER_RETRIES_EXHAUSTED`; the next
+  queued record can continue. Typed preflight mismatches are never retried.
+- **Retried automatically after a response.** An explicit "stored nothing, retryable"
+  response (503 or 429) is retried, up to `maxAttempts` (default 3, shared with
+  pre-send browser attempts) with
   bounded delays. When retries run out, the status is `FAILED` with
   `TRANSPORT_RETRY_EXHAUSTED`.
 - **Rejected by the destination.** A validation rejection is `FAILED` with a
@@ -1285,6 +1291,12 @@ Retry rules:
   recording, the destination, and the content fingerprint. Concurrent submits
   of the same recording are refused (`SUBMISSION_IN_PROGRESS`), and a
   `SUBMITTED` recording is never sent again (`alreadySubmitted: true`).
+
+Cleanup failures are recorded as `BROWSER_CLEANUP_FAILED` warnings and status
+history without resending a confirmed upload. Other unexpected operational
+errors are journaled when storage is healthy; errors after a possible send
+remain unknown until reconciliation. A failed journal write prevents retry.
+See [submission recovery](SUBMISSION_RECOVERY.md) for the failure matrix and tests.
 
 Finding for live testing: when a reused keep-alive connection resets before any
 response bytes arrive, browsers may silently resend a POST. The mock
