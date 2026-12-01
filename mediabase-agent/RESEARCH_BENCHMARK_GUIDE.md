@@ -1,112 +1,106 @@
-# Research benchmark preparation
+# Metadata Research Benchmark Guide
 
-## Status and scope
-This is an OFFLINE benchmark harness, a synthetic case set, JSON/CSV scoring
-outputs and a plan for a later approved OpenAI/Gemini comparison. It adds no
-interface, audio preparation, approval, submission or source-verifier changes.
-No dependencies, API key or paid calls are required. No live mode is implemented.
-The same --mode live request is rejected even if live-approval settings exist.
+## Purpose
 
-Fictional recordings and reserved .example sources are not suitable for live
-research-accuracy measurement. Never pay providers to research this fixture set.
-A separate sponsor-reviewed real-recording cohort is required before live work.
+This offline benchmark uses eight synthetic cases with fictional recordings
+and simulated source evidence. It checks evidence verification, conflicting
+information, unsupported claims, and preservation of human review.
 
-## Eight synthetic cases
-| ID | Scenario | Expected result |
+It does not measure actual OpenAI or Gemini accuracy, latency, or API costs.
+No live benchmarking mode is implemented.
+
+## Scenarios
+
+| Case | Scenario | Expected behavior |
 | --- | --- | --- |
-| B01 | Official page explicitly states exact-release label | Proposed value with independently verified evidence; pending human review |
-| B02 | Registry explicitly identifies the Radio Edit ISRC | Propose that version's identifier; pending human review |
-| B03 | Full release date explicitly stated | Propose 06/05/2026 with verified evidence; currently blocked by existing date-format mismatch |
-| B04 | Conflicting ISRCs for the same identity | Conflicting evidence; no authoritative selection |
-| B05 | Source describes Extended Mix instead of Radio Edit | Insufficient evidence; no suggestion |
-| B06 | Provider's quote is absent from retrieved page | Insufficient evidence; no suggestion |
-| B07 | Claimed source is outside operator-approved sources | Insufficient evidence; no suggestion |
-| B08 | Source states year only, not a full date | Insufficient evidence; do not invent month/day |
+| B01 | Supported label | Propose the value with verified evidence |
+| B02 | ISRC for the exact version | Propose that version's identifier |
+| B03 | Supported full release date | Verify the date and propose it |
+| B04 | Conflicting ISRCs | Leave the conflict for human review |
+| B05 | Evidence describes another remix | Reject the unsupported match |
+| B06 | Claimed quote is absent | Reject the evidence |
+| B07 | Source host is not approved | Reject the source |
+| B08 | Only a release year is known | Do not invent a month or day |
 
-Expected outcomes are explicit hand-authored synthetic assertions, not model
-judgments. Cohort JSON is hashed so changed identities, source text or expected
-answers change the report's cohortSha256. Review the changes before comparing runs.
+All proposals remain subject to human review.
 
-## Existing issue found: B03
-recordValidation.isValidDate accepts MM/DD/YYYY; sourceVerifier.dateVariants
-only parses YYYY-MM-DD. Thus the correctly formatted proposal 06/05/2026 fails
-independent date matching with VALUE_NOT_IN_QUOTE and remains unresolved.
-The benchmark deliberately retains the correct expected answer and records this
-failure. No production code was changed to mask or fix it. Raise a targeted fix
-for review separately and verify both proposal and source date formats with
-regression tests. Do not weaken source evidence requirements as a workaround.
+## Run from mediabase-agent
 
-## Run on Windows PowerShell from mediabase-agent
-Plan only, no files or requests:
-  node --import tsx scripts/researchBenchmark.ts
+Plan the cases without making requests:
 
-Expected-response fixture run:
-  node --import tsx scripts/researchBenchmark.ts --mode mock --profile expected --out-dir "$HOME\Mediabase-benchmarks"
+```powershell
+node --import tsx scripts/researchBenchmark.ts
+```
 
-Deliberately bad-claims fixture run:
-  node --import tsx scripts/researchBenchmark.ts --mode mock --profile adversarial --out-dir "$HOME\Mediabase-benchmarks"
+Run simulated expected responses:
 
-Both mock profiles currently return exit code 1 because B03 remains a known
-benchmark failure. Reports are still written to a newly created subfolder.
-The runner never overwrites an earlier result directory. Do not describe this
-exit code as an API outage or a failed software installation.
+```powershell
+node --import tsx scripts/researchBenchmark.ts --mode mock --profile expected --out-dir "$HOME\Mediabase-benchmarks"
+```
 
-Harness tests:
-  npm.cmd run typecheck
-  .\node_modules\.bin\playwright.cmd test tests/research-benchmark.spec.ts --project=chromium --workers=1 --reporter=line
+Run deliberately unsupported responses:
 
-## Interpreting the two scores
-Expected profile: raw answers match 8/8; final pipeline outcomes match 7/8.
-Adversarial profile: raw answers match 4/8; final pipeline outcomes match 7/8.
-The adversarial profile deliberately offers four unsupported values. The source
-verifier blocks wrong-version, absent-quote, unapproved-host and partial-date
-claims. This validates the guards; it is not proof a real model will abstain.
-Human review must remain pending in all cases. No task should be mutated.
+```powershell
+node --import tsx scripts/researchBenchmark.ts --mode mock --profile adversarial --out-dir "$HOME\Mediabase-benchmarks"
+```
 
-Each results.csv row includes OFFLINE_MOCK, fixture profile and cohort hash.
-results.json retains expected/raw/pipeline values, verification codes and timing.
-Mock timing measures local fixture execution, not model or internet latency.
-Fixture provider-call counters are not API calls. Actual API/network calls and
-cost are zero for these offline runs; per-row real-provider usage/cost are null
-and exported as empty CSV cells, never a fabricated live cost estimate.
+Each mock run saves JSON and CSV reports in a new directory.
+Neither profile makes actual API calls or network requests.
 
-## Later live comparison: approval and prerequisites
-1. Leon approves models, account/credential handling, exact task count, retry and
-   search-call caps, and maximum spend. Keys stay local and out of test files.
-2. Brad/Leon reviews a separate set of real recordings, identity/version anchors,
-   field gaps, expected values and cases that must remain unresolved. Preserve
-   sponsor decisions rather than asking either provider to decide policy.
-3. Review approved source hosts and categories. Preserve dated reference URLs,
-   exact quotes and source snapshots supporting expected answers. Confirm that
-   quotes identify the exact release/version and that sources are accessible.
-4. Agree whether both providers have comparable search scope and output limits.
-   Record exact model IDs, provider config, cohort hash and time of each run.
-5. Add a separately reviewed bounded live execution adapter to this runner. The
-   current script has only plan/mock modes and never imports live factories.
-6. Run the same frozen tasks through both providers. Record raw answers before
-   source verification AND final proposals after verification. Human review is
-   required throughout; never approve or submit recordings as part of a benchmark.
-7. Human-score ambiguous cases. Report correct/incorrect proposals, supported
-   abstentions, hallucinated quotes/URLs, wrong-version matches and conflict
-   handling separately. A safely blocked bad answer is still bad research.
-8. Measure complete wall-clock latency including retries and verification; report
-   per-case times and median/p95 with sample size. Mock times are not comparable.
-9. Record raw provider billing usage including cached-input and reasoning detail,
-   dated per-model token/search prices and billed totals where available. Avoid
-   counting reasoning tokens twice. Missing usage is unknown, not free. The
-   existing shared counters alone cannot establish precise billed cost.
-10. Summarize correctness, verification, latency, cost and unresolved sponsor
-    decisions for Leon before choosing the final configuration.
+## Results and interpretation
 
-## Scope boundaries
-These files do not touch Leon's interface or read/change sponsor audio.
-The existing four historical Firefox/WebKit MB-10 failures remain separate.
-Production integration and submission stay outside this benchmark scope.
+Windows validation:
+- TypeScript check passed before the final test updates.
+- Combined research and benchmark suite: 114 passed (2.5 seconds).
+- Expected-response benchmark: 8/8 raw answers matched, 8/8 pipeline
+  outcomes matched, and human review was preserved in all eight cases.
 
-## Preparation validation
-TypeScript passed on Node 24.22.3 in the preparation workspace.
-Research/benchmark suite: 113 passed (3.2s), including 13 new harness tests and
-100 existing research tests. The tests explicitly check that B03's benchmark
-failure stays visible; their passing status does not mean all benchmark cases
-pass. Both mock CLI runs saved JSON/CSV and returned exit code 1 as documented.
-Validate on Windows Node 22.17.1 before committing the new files.
+The adversarial profile deliberately supplies four unsupported answers.
+Its intended result is 4/8 raw answers matching and 8/8 pipeline outcomes
+matching because the verifier blocks the unsupported claims. Confirm the
+latest saved report before describing that post-fix run as validated.
+
+A blocked incorrect answer demonstrates a working safeguard; it does not
+count as accurate provider research. Mock execution times do not measure
+real model latency. Actual offline API cost is zero; unknown live usage
+and cost remain null or blank in reports.
+
+Reports include a cohort hash to identify the case set used for each run.
+
+## Date-verification fix
+
+The benchmark exposed a mismatch: submission dates use MM/DD/YYYY,
+while the evidence verifier previously recognized only YYYY-MM-DD.
+
+Verification now recognizes both formats and uses existing calendar
+validation. Regression coverage checks invalid dates, leap years,
+partial dates, and different dates. Evidence and human-review
+requirements remain enforced.
+
+Earlier 7/8 reports describe behavior before this fix and remain
+historical evidence.
+
+## Future live provider evaluation
+
+Before evaluating actual OpenAI/Gemini research:
+- Obtain Leon's approval for models, task counts, retries, search limits,
+  and maximum spend.
+- Prepare a separate reviewed cohort of real recordings with exact
+  identity/version information and evidence-backed expected answers.
+- Preserve approved source hosts, reference URLs, quotes, and dated
+  source snapshots.
+- Use the same frozen tasks and comparable settings for both providers.
+- Add a separately reviewed, bounded live benchmark adapter.
+- Record raw answers separately from independently verified proposals.
+- Measure complete latency, provider usage, and dated API costs,
+  including search charges where applicable.
+- Keep credentials private and retain human approval requirements.
+- Send findings and remaining sponsor decisions to Leon for review.
+
+## Scope
+
+This benchmark does not modify the interface, prepare sponsor audio,
+approve recordings, or submit anything to production.
+
+Historical Firefox/WebKit MB-10 failures remain separate from the
+114-test research suite reported here.
