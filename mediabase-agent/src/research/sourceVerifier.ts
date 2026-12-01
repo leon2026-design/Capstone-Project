@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { isValidDate } from "../metadata/recordValidation";
 import {
   RESEARCH_SOURCE_CATEGORIES,
   redactResearchText,
@@ -256,18 +257,33 @@ function ordinal(day: number): string {
 }
 
 function dateVariants(value: string): string[] {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return [];
-  const [, year, month, day] = match;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const us = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
+
+  if (!iso && !us) return [];
+
+  const year = iso ? iso[1] : us![3];
+  const month = iso ? iso[2] : us![1];
+  const day = iso ? iso[3] : us![2];
+
+  if (!isValidDate(`${month}/${day}/${year}`)) return [];
+
   const monthName = MONTHS[Number(month) - 1];
-  if (!monthName) return [];
   const dayNumber = Number(day);
   const days = [String(dayNumber), day, ordinal(dayNumber)];
   const months = [monthName, monthName.slice(0, 3)];
-  const variants = [`${year} ${month} ${day}`];
+
+  const variants = [
+    `${year} ${month} ${day}`,
+    `${month} ${day} ${year}`
+  ];
+
   for (const name of months) {
-    for (const d of days) variants.push(`${name} ${d} ${year}`, `${d} ${name} ${year}`);
+    for (const d of days) {
+      variants.push(`${name} ${d} ${year}`, `${d} ${name} ${year}`);
+    }
   }
+
   return variants.map((variant) => ` ${variant} `);
 }
 

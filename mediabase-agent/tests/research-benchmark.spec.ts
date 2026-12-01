@@ -1,24 +1,25 @@
 import { test, expect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
+import { normalizePhrase, valueAppears } from "../src/research/sourceVerifier";
 import { validateBenchmarkCohort, cohortHash, runOfflineBenchmark, benchmarkCsv,
   scoreBenchmarkCase, makeBenchmarkTask } from "../src/research/researchBenchmark";
 import type { MetadataResearchResponse } from "../src/metadata/metadataResearch";
 import type { ResearchTaskResult } from "../src/research/researchOrchestrator";
 const load = () => validateBenchmarkCohort(JSON.parse(readFileSync("fixtures/research-benchmark/cases.json", "utf8")));
 
-test("records a known date-verification mismatch while proposals remain pending human review", async () => {
+test("verified proposals remain pending human review", async () => {
   const cohort = load(); const before = JSON.stringify(cohort);
   const result = await runOfflineBenchmark(cohort, "expected");
   expect(result.summary).toEqual({ cases: 8, rawAnswersMatchingExpected: 8,
-    pipelineOutcomesMatchingExpected: 7, evidenceChecksPassed: 7, humanReviewPreserved: 8, tasksUnchanged: true });
+    pipelineOutcomesMatchingExpected: 8, evidenceChecksPassed: 8, humanReviewPreserved: 8, tasksUnchanged: true });
   expect(result.actualApiCalls).toBe(0); expect(result.actualNetworkRequests).toBe(0);
   expect(result.realProvider).toBeNull(); expect(JSON.stringify(cohort)).toBe(before);
 });
 test("four deliberately bad answers fail provider scoring while the verifier safely blocks them", async () => {
   const result = await runOfflineBenchmark(load(), "adversarial");
   expect(result.summary.rawAnswersMatchingExpected).toBe(4);
-  expect(result.summary.pipelineOutcomesMatchingExpected).toBe(7);
+  expect(result.summary.pipelineOutcomesMatchingExpected).toBe(8);
   for (const id of ["B05", "B06", "B07", "B08"]) {
     const row = result.rows.find(r => r.caseId === id)!;
     expect(row.rawAnswerMatchesExpected).toBe(false);
@@ -83,12 +84,52 @@ test("default CLI mode only plans cases and reports zero API calls", () => {
 });
 
 
-test("valid submission-format date remains an explicit known benchmark failure", async () => {
+test("valid submission-format date passes evidence verification", async () => {
   const result = await runOfflineBenchmark(load(), "expected");
   const row = result.rows.find(r => r.caseId === "B03")!;
+
   expect(row.expectedValue).toBe("06/05/2026");
   expect(row.rawAnswerMatchesExpected).toBe(true);
-  expect(row.pipelineOutcomeMatchesExpected).toBe(false);
-  expect(row.verificationStatuses).toContain("VALUE_NOT_IN_QUOTE");
-  expect(row.pipelineValue).toBeNull();
+  expect(row.pipelineOutcomeMatchesExpected).toBe(true);
+  expect(row.verificationStatuses).not.toContain("VALUE_NOT_IN_QUOTE");
+  expect(row.pipelineValue).toBe("06/05/2026");
+  expect(row.humanReviewPreserved).toBe(true);
+});
+
+test("date evidence supports both formats and rejects invalid or different dates", () => {
+  for (const field of ["officialReleaseDate", "albumReleaseDate"] as const) {
+    for (const value of ["06/05/2026", "2026-06-05"]) {
+      for (const text of [
+        "Released June 5, 2026",
+        "Released 5 June 2026",
+        "Released 2026-06-05",
+        "Released 06/05/2026"
+      ]) {
+        expect(valueAppears(field, value, normalizePhrase(text))).toBe(true);
+      }
+
+      for (const text of [
+        "Released in 2026",
+        "Released June 2026",
+        "Released June 6, 2026",
+        "Released 05/06/2026"
+      ]) {
+        expect(valueAppears(field, value, normalizePhrase(text))).toBe(false);
+      }
+    }
+
+    for (const invalid of [
+      "02/29/2026",
+      "2026-02-29",
+      "04/31/2026",
+      "2026-13-05",
+      "06/05/0000"
+    ]) {
+      expect(valueAppears(field, invalid, normalizePhrase(invalid))).toBe(false);
+    }
+
+    expect(
+      valueAppears(field, "02/29/2024", normalizePhrase("February 29, 2024"))
+    ).toBe(true);
+  }
 });
