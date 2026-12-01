@@ -6,7 +6,9 @@ test("extracts reviewed mix designations with complex names", () => {
     ["Souvenirs (Industrial Badgers House Radio Mix)", "Industrial Badgers House Radio Mix"],
     ["Be Mine (M's Disco Heaven Knows Tribute Mix)", "M's Disco Heaven Knows Tribute Mix"],
     ["Be Mine (ChP MAlfuNctioN Mix)", "ChP MAlfuNctioN Mix"],
-    ["Yo Nikki No (Bye Bitch Bye House Mix)", "Bye Bitch Bye House Mix"]
+    ["Yo Nikki No (Bye Bitch Bye House Mix)", "Bye Bitch Bye House Mix"],
+    ["Spank (DJ Industrial Badger Mix)", "DJ Industrial Badger Mix"]
+  
   ];
 
   for (const [title, expected] of examples) {

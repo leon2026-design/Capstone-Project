@@ -11,6 +11,8 @@
   "include": [
     "src/**/*.ts",
     "tests/**/*.ts",
+    "inspection-tests/**/*.ts",
+    "playwright.readonly.config.ts",
     "scripts/**/*.ts",
     "playwright.config.ts"
   ]
