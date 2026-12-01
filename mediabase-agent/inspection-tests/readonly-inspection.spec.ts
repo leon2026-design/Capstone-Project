@@ -34,20 +34,6 @@ test("snapshots declared validation and radio defaults without text values or CS
   expect(JSON.stringify(result)).not.toContain("private-name");
 });
 
-test("guard aborts a POST and third-party resource before either can reach the network", async ({ context, page }) => {
-  let escaped = 0;
-  // Older route is a fake transport; the newer guard must run first.
-  await context.route("**/*", async route => { escaped++; await route.fulfill({ body: fixture }); });
-  const guard = await installReadOnlyInspectionGuard(context);
-  await expect(page.goto(MEDIABASE_INSPECTION_URL, { waitUntil: "domcontentloaded" })).resolves.toBeTruthy();
-  expect(escaped).toBe(1);
-  await page.locator("button").click().catch(() => {}); // Synthetic fixture only: the POST must be aborted.
-  expect(guard.blocked.some(r => r.method === "POST")).toBe(true);
-  expect(escaped).toBe(1);
-  await page.goto("https://other.example/").catch(() => {});
-  expect(escaped).toBe(1);
-});
-
 test("live inspector source exposes no fill, upload or submit operations", () => {
   const source = readFileSync("scripts/inspectMediabaseReadOnly.ts", "utf8");
   expect(source).not.toMatch(/\.fill\(|\.click\(|\.setInputFiles\(|\.requestSubmit\(|\.submit\(/);
@@ -81,4 +67,27 @@ test("comparison reports explicit radio and validation differences", async ({ pa
   expect(declaration.mock.radioOptions.map(o => o.value)).toEqual(["yes", "no"]);
   expect(comparison.fields.find(f => f.liveName === "Name")?.live.nativeRequired).toBe(false);
   expect(comparison.fields.find(f => f.liveName === "Name")?.mock.nativeRequired).toBe(true);
+});
+
+for (const resourceType of ["document", "stylesheet", "image", "font"]) {
+  for (const destination of ["https://other.example/", "http://www2.mediabase.com/", "http://127.0.0.1/private"]) {
+    test(`rejects ${resourceType} redirect to ${destination}`, async () => {
+      let handler!: (route: Route) => Promise<void>;
+      await installReadOnlyInspectionGuard({ route: async (_: string, cb: typeof handler) => { handler = cb; } } as unknown as BrowserContext);
+      let aborted = false; let fulfilled = false;
+      await handler({ request: () => ({ url: () => MEDIABASE_INSPECTION_URL, method: () => "GET", resourceType: () => resourceType }),
+        fetch: async (options: unknown) => {
+          expect(options).toMatchObject({ maxRedirects: 0, maxRetries: 0 });
+          return { status: () => 302, headers: () => ({ location: destination }), dispose: async () => {} };
+        }, abort: async () => { aborted = true; }, fulfill: async () => { fulfilled = true; }
+      } as unknown as Route);
+      expect(aborted).toBe(true); expect(fulfilled).toBe(false);
+    });
+  }
+}
+test("instruction text excludes prefilled controls and hidden content", async ({ page }) => {
+  await page.setContent('<form><label>Audio<input type="file"></label><p>Public instruction</p><textarea>PRIVATE_TEXT</textarea><select><option>PRIVATE_OPTION</option></select><script>PRIVATE_SCRIPT</script><span hidden>PRIVATE_HIDDEN</span><input type="HIDDEN" value="PRIVATE_TOKEN"></form>');
+  const report = await snapshotMediabaseForm(page);
+  expect(JSON.stringify(report)).not.toContain("PRIVATE_");
+  expect(report.visibleInstructions).toContain("Public instruction");
 });

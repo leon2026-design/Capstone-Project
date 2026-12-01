@@ -17,7 +17,20 @@ export async function installReadOnlyInspectionGuard(context: BrowserContext): P
   await context.route("**/*", async route => {
     const request = route.request();
     if (permitsInspectionRequest(request.url(), request.method(), request.resourceType())) {
-      await route.fallback();
+      // Never let the browser follow a redirect outside the request policy.
+      // Reject all redirects, including same-origin redirects, before navigation.
+      try {
+        const response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 30000 });
+        if (response.status() >= 300 && response.status() < 400) {
+          blocked.push({ method: request.method(), resourceType: request.resourceType() });
+          await route.abort("blockedbyclient");
+        } else {
+          await route.fulfill({ response });
+        }
+        await response.dispose();
+      } catch {
+        await route.abort("blockedbyclient").catch(() => undefined);
+      }
     } else {
       // Do not record request bodies, query strings, cookies, auth headers or tokens.
       blocked.push({ method: request.method(), resourceType: request.resourceType() });
@@ -32,11 +45,16 @@ export async function snapshotMediabaseForm(page: Page) {
     const forms = [...document.querySelectorAll("form")];
     const form = forms.find(f => Boolean(f.querySelector('input[type="file"]')));
     if (!form) throw new Error("No audio-submission form found; stop and inspect manually.");
+    const instructionText = (root: Element): string => {
+      const copy = root.cloneNode(true) as Element;
+      copy.querySelectorAll('input, textarea, select, button, script, style, template, noscript, [hidden], [aria-hidden="true"], [style]').forEach(el => el.remove());
+      return (copy.textContent ?? "").replace(/\s+/g, " ").trim();
+    };
     const fields = [...form.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>("input, textarea, select")]
-      .filter(el => el.getAttribute("type") !== "hidden")
+      .filter(el => el.getAttribute("type")?.toLowerCase() !== "hidden")
       .map(el => ({
         tag: el.tagName.toLowerCase(), id: el.id, name: el.getAttribute("name"), type: el.getAttribute("type") ?? "text",
-        labels: [...(el.labels ?? [])].map(label => label.textContent?.replace(/\s+/g, " ").trim() ?? ""),
+        labels: [...(el.labels ?? [])].map(label => instructionText(label)),
         required: el.hasAttribute("required"), ariaRequired: el.getAttribute("aria-required"),
         declaredRequired: el.getAttribute("data-val-required"),
         maxLength: el.getAttribute("maxlength"), declaredMaxLength: el.getAttribute("data-val-length-max"),
@@ -50,7 +68,7 @@ export async function snapshotMediabaseForm(page: Page) {
       form: { id: form.id, action: form.getAttribute("action"), method: form.getAttribute("method"),
         enctype: form.getAttribute("enctype"), noValidate: form.noValidate },
       fields,
-      visibleInstructions: (form.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 16000),
+      visibleInstructions: instructionText(form).slice(0, 16000),
       hiddenControlCount: form.querySelectorAll('input[type="hidden"]').length,
       limits: "Declared DOM constraints only. JavaScript behavior and server acceptance are not tested."
     };
