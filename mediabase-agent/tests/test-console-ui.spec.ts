@@ -49,7 +49,7 @@ test('real document button requires consent and runs the document controller, no
   const before=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosAdvanceDocumentTest'||c.method==='mosStartDocumentTest'));
   expect(before).toHaveLength(0);
   page.once('dialog',d=>d.accept());await page.locator('#document-start').click();
-  await expect(page.locator('#document-status')).toContainText('11 / 11 eligible contacts researched');
+  await expect(page.locator('#document-status')).toContainText('11 / 11 eligible contacts processed');
   await expect(page.locator('#document-status')).toContainText('COMPLETE');
   await expect(page.locator('#document-usage')).toContainText('Unavailable');
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>['mosQueueTest','mosAdvanceDocumentTest'].includes(c.method)));

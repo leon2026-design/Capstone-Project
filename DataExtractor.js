@@ -245,20 +245,8 @@ function consolidateFieldData() {
     const oldRows = sheet.getLastRow();
     const oldCols = sheet.getLastColumn();
 
-    // Expand the destination if the new output is larger.
-    if (sheet.getMaxRows() < matrix.length) {
-      sheet.insertRowsAfter(
-        sheet.getMaxRows(),
-        matrix.length - sheet.getMaxRows()
-      );
-    }
-
-    if (sheet.getMaxColumns() < headers.length) {
-      sheet.insertColumnsAfter(
-        sheet.getMaxColumns(),
-        headers.length - sheet.getMaxColumns()
-      );
-    }
+    ensureSheetRowCapacity(sheet, matrix.length);
+    ensureSheetColumnCapacity(sheet, headers.length);
 
     // Write before clearing leftover cells from the previous output.
     sheet.getRange(

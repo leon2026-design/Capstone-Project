@@ -168,22 +168,29 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   let counter=0, scans=0;
   const iter=items=>{let i=0;return {hasNext:()=>i<items.length,next:()=>items[i++]};};
   c.ScriptApp={getProjectTriggers:()=>Array.from(timers.values()), deleteTrigger:x=>timers.delete(x.getUniqueId()),
-    newTrigger:handler=>({timeBased(){return this},atHour(n){assert.equal(n,18);return this},nearMinute(n){assert.equal(n,0);return this},
+    newTrigger:handler=>({timeBased(){return this},atHour(n){assert.equal(n,16);return this},nearMinute(n){assert.equal(n,0);return this},
       inTimezone(z){assert.equal(z,'America/New_York');return this},everyDays(n){assert.equal(n,1);return this},
+      everyMinutes(n){assert.equal(n,5);return this},
       after(n){assert.ok(n>=60000);return this},create(){const id=String(++counter),trigger={getUniqueId:()=>id,getHandlerFunction:()=>handler};
         timers.set(id,trigger);return trigger;}})};
   const reports={};
-  function add(id){
+  function add(id, created = 0){
     let parent='INPUT';
     t.files[id]=reports[id]={getId:()=>id,getName:()=>id+'.pdf',getBlob:()=>({getBytes:()=>Buffer.from(id)}),
-      getMimeType:()=> 'application/pdf', isTrashed:()=>false,getParents:()=>iter([{getId:()=>parent}]),archive:()=>parent='OUTPUT'};
+      getMimeType:()=> 'application/pdf', isTrashed:()=>false,getDateCreated:()=>new Date(created),
+      getParents:()=>iter([{getId:()=>parent}]),archive:()=>parent='OUTPUT',remove:()=>parent='OTHER'};
   }
-  add('A');add('B');
+  add('B', 20);add('A', 10);add('REMOVED', 5);
   t.ctx.input.getFilesByType=()=>{scans++;return iter(Object.values(reports).filter(f=>c.mosDocumentParents_(f,'INPUT')));};
   c.SpreadsheetApp.create=()=>assert.fail('Daily pickup must reuse both spreadsheets');
   const researchBatches=[];
   c.runMarketingAgent=()=>{
     const {documentId}=c.mosDocumentRead_();
+    if (documentId === 'COPY') {
+      p.MA_REPORT_COPY=JSON.stringify({state:'IMPORTED',sheetId:123,duplicateOf:'A'});
+      reports.COPY.archive();
+      return;
+    }
     order.push('extract '+documentId);
     const names=documentId==='A'?['Shared DJ','First DJ']:['Shared DJ','Second DJ'];
     const records=names.map(name=>({'Name / DJ Alias':name,'Email Address':name.replace(' ','')+'@example.test',
@@ -201,12 +208,20 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
     originalResearch();
   };
   c.mosSetDailyPickup(true);c.mosSetDailyPickup(true);
-  assert.equal(timers.size,1);assert.equal(scans,0);
+  assert.equal(timers.size,2);assert.equal(scans,0);
+  c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});
+  assert.equal(p.MOS_PICKUP_BATCH_CLOCK,undefined);
+  assert.deepEqual(JSON.parse(JSON.stringify(c.mosGetPickupStatus().queued.map(item=>item.name))),['REMOVED.pdf','A.pdf','B.pdf']);
+  reports.REMOVED.remove();
+  delete t.files.REMOVED;
+  c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});
+  assert.equal(p.MOS_PICKUP_PDF_REMOVED,undefined);
+  add('COPY',15);
   c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
   add('LATE');
   for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<20;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.deepEqual(order,['extract A','research A','extract B','research B'],JSON.stringify(p.MOS_PICKUP_STATUS));
-  assert.equal(scans,1);assert.equal(timers.size,1);assert.equal(t.archives(),0);
+  assert.ok(scans>=3);assert.equal(timers.size,2);assert.equal(t.archives(),0);
   assert.deepEqual([p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID],bindings);
   assert.deepEqual(t.master.rows.slice(1,1+oldIds.length).map(r=>r[0]),oldIds);
   assert.equal(t.master.getLastRow(),oldIds.length+4);
@@ -218,10 +233,26 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.equal(c.mosGetDocumentStatus().run.contactsResearched,2);
   assert.equal(t.books.SOURCE.getSheets().length,2);
   assert.ok(p.MA_CONTENT_digest && p.MA_REPORT_A && p.MA_REPORT_B && p.MA_REPORT_PDF_ID);
+  assert.equal(JSON.parse(p.MA_REPORT_COPY).duplicateOf,'A');
   assert.ok(c.mosDocumentParents_(reports.LATE,'INPUT'));
   c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
   const old=p.MOS_PICKUP_BATCH_CLOCK;c.mosSetDailyPickup(false);c.mosPickupBatch_({triggerUid:old});
   assert.equal(timers.size,0);assert.equal(order.length,4);
+});
+
+test('pause during a paid batch leaves the request valid, then pauses the next batch',()=>{
+  const t=fixture(),id=importReport(t),research=t.c.runDJEnrichmentLive;
+  t.c.runDJEnrichmentLive=()=>{
+    const paused=t.c.mosControlDocumentTest('pause',id);
+    assert.equal(paused.run.state,'RUNNING');
+    assert.equal(paused.run.code,'PAUSE_REQUESTED_WAITING_FOR_BATCH');
+    t.c.mosDocumentBeforeRequest_('research','model');
+    research();
+  };
+  const result=t.c.mosAdvanceDocumentTest(id);
+  assert.equal(result.run.state,'PAUSED');assert.equal(result.run.contactsResearched,5);
+  t.c.mosAdvanceDocumentTest(id);
+  assert.equal(t.batches.length,1);
 });
 
 test('automatic parser processes only the selected file and never dispatches folder-wide CSV import',()=>{

@@ -282,6 +282,7 @@ function marketingRefreshActionable_(db, source) {
     );
 
     const rows = [];
+    const verifiedByContact = djSocialProfilesByContact_(db);
     const socialCandidates = marketingReadSocialCandidates_(db);
     const research = marketingReadResearchProgress_(db);
     const historyNotes = new Map();
@@ -294,7 +295,7 @@ function marketingRefreshActionable_(db, source) {
         trimCellText(row[master.columns[header]]);
 
       const id = get("Contact ID");
-      const verified = djSocialProfileGetVerified(db, id);
+      const verified = verifiedByContact.get(id) || [];
 
       const socialAccounts = marketingSocialAccountsDisplay_(
         get("Social Accounts"),
