@@ -22,6 +22,7 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
           key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
           key==='mosGetSetupStatus'?{configuration:{ready:true,checks:[]},workflows:[]}:
           key==='mosGetTestDashboard'?{ready,workerOnline:ready,jobs:[]}:
+          key==='mosGetPickupStatus'?{enabled:true,queuedCount:3}:
           key==='mosQueueTest'?{ok:true,jobId:args[2],state:'QUEUED'}:{};
         queueMicrotask(()=>success?.(data));
       };
@@ -30,6 +31,10 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
   },{ready,document,paused});
   await page.goto(pathToFileURL(resolve(__dirname,'../../test-console/Index.html')).href);
 }
+test('report pickup shows the waiting count',async({page})=>{
+  await consolePage(page,true);
+  await expect(page.locator('#pickup-queue')).toHaveText('3 reports waiting');
+});
 test('independent service buttons send the selected suite and mode to the queue',async({page})=>{
   await consolePage(page,true);
   await page.getByText('Developer regression checks (fixtures)',{exact:true}).click();

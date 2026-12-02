@@ -211,7 +211,11 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.equal(timers.size,2);assert.equal(scans,0);
   c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});
   assert.equal(p.MOS_PICKUP_BATCH_CLOCK,undefined);
-  assert.deepEqual(JSON.parse(JSON.stringify(c.mosGetPickupStatus().queued.map(item=>item.name))),['REMOVED.pdf','A.pdf','B.pdf']);
+  p.MOS_PICKUP_STATUS='Processing confidential.pdf';
+  p.MOS_PICKUP_LAST_RESULT='confidential.pdf: Report complete.';
+  assert.deepEqual(JSON.parse(JSON.stringify(c.mosGetPickupStatus())),{enabled:true,message:'Processing a report.',
+    lastResult:'Report complete.',queuedCount:3});
+  assert.deepEqual(Array.from(c.mosPickupEntries_(p),entry=>entry.id),['REMOVED','A','B']);
   reports.REMOVED.remove();
   delete t.files.REMOVED;
   c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});

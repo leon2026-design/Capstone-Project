@@ -20,7 +20,7 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <button id="daily-on" disabled>Enable daily pickup at 4 p.m.</button><button id="daily-off" disabled>Turn off automation</button>
 <p id="daily-status" role="status">Reading schedule…</p>
 <p id="pickup-last-result"></p>
-<button id="queue-refresh">Refresh queue</button><ol id="pickup-queue" aria-label="Waiting reports"></ol></section>
+<button id="queue-refresh">Refresh queue</button><p id="pickup-queue" role="status"></p></section>
 <section class="service"><h2>Mediabase</h2>
 <p>Open the local audio tool to choose a recording, review its metadata and declarations, and preview the prepared form.</p>
 <p><a id="audio-intake" href="http://127.0.0.1:4318/#from-console" target="_top">Open real audio intake</a></p>
@@ -120,7 +120,8 @@ function pickupRpc() {
     el('daily-off').disabled = !state.enabled;
     el('daily-status').textContent = (state.enabled ? 'Daily pickup is on. ' : 'Daily pickup is off. ') + state.message;
     el('pickup-last-result').textContent = state.lastResult || '';
-    list('pickup-queue', state.queued || [], item => item.name);
+    const count = state.queuedCount || 0;
+    el('pickup-queue').textContent = count + (count === 1 ? ' report waiting' : ' reports waiting');
   }).withFailureHandler(error => {
     pickupChecking = false;
     el('daily-status').textContent = (error.message || 'Schedule unavailable.') + ' Refresh to check.';

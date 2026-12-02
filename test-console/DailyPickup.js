@@ -27,9 +27,10 @@ function mosGetPickupStatus() {
   const p = PropertiesService.getScriptProperties();
   const active = p.getProperty(MOS_PICKUP.active);
   const entries = mosPickupEntries_(p.getProperties());
-  return {enabled: !!p.getProperty(MOS_PICKUP.clock), message: p.getProperty(MOS_PICKUP.status) || '',
-    lastResult: p.getProperty(MOS_PICKUP.lastResult) || '',
-    queued: entries.filter(entry => entry.id !== active).map(entry => ({name: entry.name || 'PDF awaiting pickup'}))};
+  const status = (p.getProperty(MOS_PICKUP.status) || '').replace(/^(Started|Processing) [\s\S]*/, '$1 a report.');
+  const lastResult = (p.getProperty(MOS_PICKUP.lastResult) || '').replace(/^[\s\S]*: (Report complete\.|Duplicate report skipped\.)$/, '$1');
+  return {enabled: !!p.getProperty(MOS_PICKUP.clock), message: status, lastResult,
+    queuedCount: entries.filter(entry => entry.id !== active).length};
 }
 
 function mosSetDailyPickup(enabled) {
@@ -121,7 +122,7 @@ function mosPickupScanInput_(p, ctx, run) {
     if (existing[key] || (run?.documentId === id && run.state !== 'COMPLETE')) continue;
     // Use creation time to order uploads first seen on the same scan. Moves into this
     // folder between scans do not expose an exact arrival time through DriveApp.
-    additions[key] = JSON.stringify({id, name: file.getName().slice(0, 250), at,
+    additions[key] = JSON.stringify({id, at,
       created: file.getDateCreated().getTime(), requestId: Utilities.getUuid()});
   }
   if (Object.keys(additions).length) p.setProperties(additions, false);
@@ -182,7 +183,7 @@ function mosPickupStep_(p, job) {
       file.moveTo(ctx.output);
     }
     const message = run.code === 'DUPLICATE_REPORT_SKIPPED' || file ? 'Duplicate report skipped.' : 'Report complete.';
-    mosDocumentLock_(() => mosPickupFinish_(p, job.id, run.documentName + ': ' + message));
+    mosDocumentLock_(() => mosPickupFinish_(p, job.id, message));
     return message;
   }
   if (run && run.state !== 'COMPLETE') {
@@ -217,7 +218,7 @@ function mosPickupStep_(p, job) {
     const result = mosAdvanceDocument_(run.runId, job.id);
     mosDocumentRequire_(result.ready, result.code || 'DOCUMENT_STEP_FAILED');
     mosDocumentRequire_(result.run.state !== 'PAUSED', result.run.code || 'DOCUMENT_PAUSED');
-    return 'Processing ' + result.run.documentName;
+    return 'Processing a report.';
   }
   const ctx = mosDocumentContext_();
   const file = mosPickupFindInInput_(ctx.input, job.id);
@@ -227,7 +228,7 @@ function mosPickupStep_(p, job) {
   }
   const result = mosStartDocument_(job.id);
   mosDocumentRequire_(result.ready && result.run, result.code || 'DOCUMENT_START_FAILED');
-  return 'Started ' + result.run.documentName;
+  return 'Started a report.';
 }
 
 function mosPickupFindInInput_(input, id) {
