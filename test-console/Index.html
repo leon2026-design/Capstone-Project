@@ -9,6 +9,12 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <button id="document-start" disabled>Start full document test</button><button id="document-pause" disabled>Pause</button><button id="document-resume" disabled>Resume</button>
 <p id="document-status" role="status">Checking real-document configuration…</p><progress id="document-progress" value="0" max="1"></progress><pre id="document-usage">No document run yet.</pre>
 <p>Keep this page open for successive batches. Closing it stops scheduling new batches; a running batch may finish. Reopen and press Resume to continue. Pause prevents new paid requests; requests already sent may still incur charges.</p></section>
+<section class="service"><h2>Prepare another document demo</h2>
+<p>Finish the current document first. Create two empty spreadsheets named with the prefix MOS DEV, in the same Extraction and Contacts folders as the current spreadsheets. Paste their links below. Previous spreadsheets and reports are preserved.</p>
+<p><label>New extraction spreadsheet <input id="next-extraction" type="text" size="55"></label></p>
+<p><label>New contacts spreadsheet <input id="next-contacts" type="text" size="55"></label></p>
+<button id="next-document">Prepare next document</button><p id="next-document-status" role="status">Preparation does not start paid work. New demos pause after each research batch of up to five contacts.</p>
+</section>
 <details id="developer-tests"><summary>Developer regression checks (fixtures)</summary>
 <p id="readiness" role="status">Checking development setup…</p><p id="worker" role="status">Checking test worker…</p>
 <label for="mode">Test depth </label><select id="mode"><option value="quick">Quick — focused fixtures, Chromium</option><option value="full">Full — complete suites, three browsers</option></select>
@@ -39,15 +45,17 @@ el('refresh').addEventListener('click',refresh);el('demo').addEventListener('cli
 el('developer-tests').addEventListener('toggle',()=>{if(el('developer-tests').open)refresh();});
 setInterval(()=>{if(!document.hidden)dashboard();},15000);
 // Independent Apps Script document controller; the Node fixture worker is not involved.
-let documentRun=null, documentBusy=false, documentAuto=false, documentChecking=false;
+let documentRun=null, documentBusy=false, documentAuto=false, documentChecking=false, documentReviewEachBatch=false;
 function documentRender(data){
   const run=data.run;documentRun=run||null;
+  documentReviewEachBatch=!!(run?.reviewEachBatch||data.settings?.reviewEachBatch);
+  el('document-resume').textContent=documentReviewEachBatch?'Continue next batch':'Resume';
   if(run&&run.state!=='COMPLETE'){bridgeReady=false;buttons();el('worker').textContent='Fixture dispatcher suspended while the document run is unfinished.';}
   el('document-start').disabled=!data.ready||!!run;
   el('document-pause').disabled=!run||run.state!=='RUNNING';
   el('document-resume').disabled=!run||run.state==='COMPLETE'||run.busy||documentBusy;
   if(!data.ready){el('document-status').textContent='Setup needed: '+data.code+'. Run mosConfigureDocumentTest in the DEV editor and add the API key in Script Properties.';return;}
-  if(!run){el('document-status').textContent='Ready for one document. No dollar cap. Click Start to authorize paid extraction and research.';return;}
+  if(!run){el('document-status').textContent='Ready for one document. No dollar cap. '+(documentReviewEachBatch?'Research pauses after each batch of up to five contacts. ':'')+'Click Start to authorize paid extraction and research.';return;}
   el('document-status').textContent=run.documentName+' · '+run.state+' · '+run.phase+' · '+run.contactsImported+' contacts imported · '+run.contactsResearched+' / '+run.eligibleContacts+' eligible contacts researched · '+run.excludedContacts+' policy/identity exclusions · '+run.candidates+' candidates awaiting review'+(run.code?' · '+run.code:'');
   const p=el('document-progress');p.max=run.phase==='EXTRACTION'?(run.sectionsTotal||1):(run.eligibleContacts||1);p.value=run.phase==='EXTRACTION'?(run.sectionsDone||0):run.contactsResearched;
   const u=run.usage;el('document-usage').textContent=JSON.stringify({requests:u.requests,inputTokens:u.inputTokens,outputTokens:u.outputTokens,reasoningTokens:u.reasoningTokens,webSearchCalls:u.webSearchCalls,unknownUsageRequests:u.unknownUsageRequests,estimatedUSD:u.estimatedUsd===null?'Unavailable — configure rates; reconcile unknown usage with provider billing':u.estimatedUsd,costStatus:u.costStatus,imported:run.imported,archived:run.archived,platformJobs:run.platformJobs,contactsSpreadsheet:run.contactsUrl,extractionSpreadsheet:run.extractionUrl},null,2);
@@ -58,8 +66,26 @@ function documentStep(){if(!documentAuto||documentBusy||!documentRun||documentRu
   google.script.run.withSuccessHandler(data=>{documentBusy=false;documentRender(data);if(documentAuto)setTimeout(documentStep,3000);}).withFailureHandler(documentFail).mosAdvanceDocumentTest(documentRun.runId);
 }
 function documentStatus(){if(documentChecking||document.hidden)return;documentChecking=true;google.script.run.withSuccessHandler(data=>{documentChecking=false;documentRender(data);}).withFailureHandler(documentFail).mosGetDocumentStatus();}
-el('document-start').addEventListener('click',()=>{if(!confirm('Run paid extraction and research for the single PDF in DEV Input with NO dollar spending cap?'))return;el('document-start').disabled=true;google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosStartDocumentTest();});
+el('document-start').addEventListener('click',()=>{if(!confirm('Run paid extraction and research for the single PDF in DEV Input with NO dollar spending cap? '+(documentReviewEachBatch?'Research will pause after each batch of up to five contacts for your review.':'')))return;el('document-start').disabled=true;google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosStartDocumentTest();});
 el('document-pause').addEventListener('click',()=>{documentAuto=false;google.script.run.withSuccessHandler(documentRender).withFailureHandler(documentFail).mosControlDocumentTest('pause');});
 el('document-resume').addEventListener('click',()=>{google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosControlDocumentTest('resume');});
-documentStatus();setInterval(documentStatus,15000);
+let nextRequestId=null;
+function nextSetup(){google.script.run.withSuccessHandler(data=>{
+  if(data.pending){nextRequestId=data.requestId;el('next-extraction').value=data.extraction;el('next-contacts').value=data.contacts;
+    el('next-document-status').textContent='Setup was interrupted. Click Prepare next document to finish the same setup safely.';}
+}).withFailureHandler(()=>{}).mosGetNextDocumentSetup();}
+el('next-document').addEventListener('click',()=>{
+  if(documentBusy){el('next-document-status').textContent='Wait for the current batch to finish.';return;}
+  if(!confirm('Prepare a new demo using these empty spreadsheets? Existing results will be preserved. Paid work starts only when you separately click Start. Research pauses after each batch of up to five contacts.'))return;
+  nextRequestId ||= crypto.randomUUID();
+  el('next-document').disabled=true;
+  google.script.run.withSuccessHandler(data=>{
+    el('next-document').disabled=false;
+    if(data.ok){documentAuto=false;documentRun=null;nextRequestId=null;
+      el('next-document-status').textContent='New spreadsheets prepared. Add exactly one PDF to DEV Input, refresh the page, then click Start. No paid work has started.';documentStatus();}
+    else {el('next-document-status').textContent='Not prepared: '+data.code;nextSetup();}
+  }).withFailureHandler(()=>{el('next-document').disabled=false;el('next-document-status').textContent='Setup response interrupted. Check setup status before starting work.';nextSetup();})
+    .mosPrepareNextDocument(el('next-extraction').value,el('next-contacts').value,nextRequestId,'PREPARE_NEW_RUN');
+});
+documentStatus();nextSetup();setInterval(documentStatus,15000);
 </script></body></html>

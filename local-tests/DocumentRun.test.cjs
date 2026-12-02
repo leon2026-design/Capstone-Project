@@ -1,5 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {setup,BASE_HEADERS}=require('./support/marketingFixture.cjs');
+const {Book,Sheet}=require('./support/marketingFixture.cjs');
 function fixture(){
  const t=setup(['DJIdentityResolver.js','DJIdentityReview.js','DJEngagementLinker.js','DJFollowUpQueue.js','apiInventory.js','ImportIntegration.js','MarketingAgent.js','DJEnrichment.js','DJEnrichmentOpenAIProvider.js','DJEnrichmentLive.js','test-console/Config.js','test-console/DocumentRun.js']);
  const c=t.context,p=t.properties,realContext=c.mosDocumentContext_;let folder='INPUT',bytes='pdf',paid=0;const batches=[];
@@ -92,3 +93,70 @@ test('wrong effort or oversized contact batch fails closed',()=>{for(const [k,v]
 test('unapproved folder parent fails despite a DEV name',()=>{const t=fixture();realPolicy(t);t.c.DriveApp.getFolderById=()=>({isTrashed:()=>false,getName:()=> 'MOS DEV folder',getParents:()=>({hasNext:()=>false})});assert.throws(()=>t.realContext(),/DEV_FOLDER_INVALID/);});
 test('document policy never permits general production/live flags to bypass the base policy',()=>{const t=fixture();realPolicy(t);t.c.mosPolicy_=()=>({ok:false,properties:t.p});assert.throws(()=>t.realContext(),/DEV_BINDINGS_REQUIRED/);});
 test('receipts preserve search cost and include no API keys',()=>{const t=fixture(),id=importReport(t);Object.assign(t.p,{OPENAI_INPUT_USD_PER_1M_TOKENS:'1',OPENAI_OUTPUT_USD_PER_1M_TOKENS:'5',OPENAI_WEB_SEARCH_USD_PER_1K_CALLS:'10',OPENAI_API_KEY:'private-api-key'});t.c.runDJEnrichmentLive=()=>{const r=t.c.mosDocumentBeforeRequest_('research','model');t.c.mosDocumentRecordRequest_(r,{input_tokens:1000,output_tokens:200},2);};const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.usage.estimatedUsd,.022);assert.equal(s.run.usage.webSearchCalls,2);assert.ok(!JSON.stringify(t.ctx.db.getSheetByName('MOS_Document_Usage').rows).includes('private-api-key'));});
+
+const nextSource='NEW_EXTRACTION_BOOK',nextDb='NEW_CONTACTS_BOOK',requestId='00000000-0000-4000-8000-000000000001';
+function rotationFixture(){
+ const t=fixture(),id=importReport(t);for(let i=0;i<3;i++)t.c.mosAdvanceDocumentTest(id);
+ const {c,p}=t;const iter=items=>{let n=0;return{hasNext:()=>n<items.length,next:()=>items[n++]};};
+ const bookFile=folder=>({isTrashed:()=>false,getMimeType:()=> 'application/vnd.google-apps.spreadsheet',getName:()=> 'MOS DEV new',getParents:()=>iter([{getId:()=>folder}])});
+ const files={SOURCE:bookFile('EXTRACTION_FOLDER'),DATABASE:bookFile('CONTACTS_FOLDER'),[nextSource]:bookFile('EXTRACTION_FOLDER'),[nextDb]:bookFile('CONTACTS_FOLDER')};
+ c.DriveApp.getFileById=id=>{assert.ok(files[id],id);return files[id];};
+ t.books[nextSource]=new Book(nextSource,[new Sheet('Sheet1',1,[])]);
+ t.books[nextDb]=new Book(nextDb,[new Sheet('Sheet1',1,[])]);
+ p.MOS_APPROVED_DEV_RESOURCES=JSON.stringify({scriptId:'DEV_SCRIPT',PARSER_INPUT_FOLDER:'INPUT',PARSER_OUTPUT_FOLDER:'OUTPUT',SPREADSHEET_DATA_EXTRACTION:'SOURCE',CONTACT_DATABASE_SPREADSHEET_ID:'DATABASE'});
+ p.MOS_DOCUMENT_TEST_APPROVAL=p.MOS_APPROVED_DEV_RESOURCES;p.OPENAI_API_KEY='never-archive-this';
+ p.MA_JOB_PDF_ID=JSON.stringify({sections:[{done:true}]});p.MA_CONTENT_digest='old-content';
+ let archives=0;const output={createFile:(name,body)=>{archives++;const f={getId:()=> 'ARCHIVE_'+archives,getBlob:()=>({getDataAsString:()=>body})};files[f.getId()]=f;return f;}};
+ c.mosDocumentContext_=()=>{c.mosDocumentRead_();return{p,input:t.ctx.input,output,db:t.books[p.CONTACT_DATABASE_SPREADSHEET_ID],source:t.books[p.SPREADSHEET_DATA_EXTRACTION]};};
+ return {...t,files,output,archives:()=>archives,prepare:()=>c.mosPrepareNextDocument(nextSource,nextDb,requestId,'PREPARE_NEW_RUN')};
+}
+test('new session archives only checkpoints, preserves old books and requires a separate Start',()=>{
+ const t=rotationFixture(),before=JSON.stringify(t.master.rows),oldState=t.p.MOS_DOCUMENT_RUN;
+ const result=t.prepare();assert.equal(result.ok,true,JSON.stringify(result));
+ assert.equal(JSON.stringify(t.master.rows),before);assert.equal(t.p.MOS_DOCUMENT_RUN,undefined);
+ assert.equal(t.p.SPREADSHEET_DATA_EXTRACTION,nextSource);assert.equal(t.p.CONTACT_DATABASE_SPREADSHEET_ID,nextDb);
+ assert.equal(t.p.MOS_DOCUMENT_REVIEW_EACH_BATCH,'true');assert.equal(t.p.MA_JOB_PDF_ID,undefined);
+ const archive=t.files.ARCHIVE_1.getBlob().getDataAsString();assert.ok(!archive.includes('never-archive-this'));
+ assert.equal(JSON.parse(archive).checkpoints.MOS_DOCUMENT_RUN,oldState);assert.equal(t.paid(),1);
+ assert.equal(t.prepare().alreadyPrepared,true);assert.equal(t.archives(),1);
+});
+test('unfinished run and outstanding engine lease cannot be replaced',()=>{
+ for(const mode of ['unfinished','lease']){const t=rotationFixture();
+ if(mode==='unfinished'){const s=JSON.parse(t.p.MOS_DOCUMENT_RUN);s.state='PAUSED';t.p.MOS_DOCUMENT_RUN=JSON.stringify(s);}else t.p.MA_RUN_LEASE='active';
+ const before=JSON.stringify(t.p);assert.equal(t.prepare().ok,false);assert.equal(JSON.stringify(t.p),before);assert.equal(t.archives(),0);}
+});
+test('rejects populated, reused, same or out-of-folder new books before archiving',()=>{
+ for(const mode of ['populated','reused','same','folder']){const t=rotationFixture();let source=nextSource,db=nextDb;
+ if(mode==='populated')t.books[nextDb].sheets[0].appendRow(['data']);
+ if(mode==='reused')source='DATABASE';if(mode==='same')db=source;
+ if(mode==='folder')t.files[nextDb].getParents=()=>({hasNext:()=>false});
+ assert.equal(t.c.mosPrepareNextDocument(source,db,requestId,'PREPARE_NEW_RUN').ok,false);assert.equal(t.archives(),0);}
+});
+test('archive failure cannot change live bindings or checkpoints',()=>{
+ const t=rotationFixture(),before=JSON.stringify(t.p);t.output.createFile=()=>{throw Error('write failure');};
+ assert.equal(t.prepare().ok,false);assert.equal(JSON.stringify(t.p),before);
+});
+test('interrupted property switch blocks work and retry completes the same journal',()=>{
+ const t=rotationFixture(),store=t.c.PropertiesService.getScriptProperties(),set=store.setProperties;
+ let fail=true;store.setProperties=(...a)=>{if(fail){fail=false;throw Error('interrupted');}return set(...a);};
+ t.c.PropertiesService.getScriptProperties=()=>store;
+ assert.equal(t.prepare().ok,false);assert.ok(t.p.MOS_DOCUMENT_SWITCH);
+ assert.throws(()=>t.c.mosDocumentRead_(),/DOCUMENT_SETUP_INCOMPLETE/);
+ assert.throws(()=>t.realContext(),/DOCUMENT_SETUP_INCOMPLETE/);
+ assert.equal(t.c.mosGetNextDocumentSetup().pending,true);
+ assert.equal(t.prepare().ok,true);assert.equal(t.archives(),1);assert.equal(t.p.MOS_DOCUMENT_SWITCH,undefined);
+});
+test('retry recovers if last acknowledgement was saved but clearing setup guard failed',()=>{
+ const t=rotationFixture(),store=t.c.PropertiesService.getScriptProperties(),del=store.deleteProperty;let once=true;
+ store.deleteProperty=k=>{if(k==='MOS_DOCUMENT_SWITCH'&&once){once=false;throw Error('interrupted');}return del(k);};
+ t.c.PropertiesService.getScriptProperties=()=>store;
+ assert.equal(t.prepare().ok,false);assert.ok(t.p.MOS_DOCUMENT_LAST_SWITCH);assert.ok(t.p.MOS_DOCUMENT_SWITCH);
+ assert.equal(t.prepare().ok,true);assert.equal(t.p.MOS_DOCUMENT_SWITCH,undefined);assert.equal(t.archives(),1);
+});
+test('review-each-batch pauses after five and Resume advances the same cohort',()=>{
+ const t=fixture();t.p.MOS_DOCUMENT_REVIEW_EACH_BATCH='true';const id=importReport(t);
+ let s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'PAUSED');assert.equal(s.run.contactsResearched,5);
+ t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,1);
+ t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'PAUSED');assert.equal(s.run.contactsResearched,10);
+ t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);
+});

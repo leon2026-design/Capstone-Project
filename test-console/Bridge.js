@@ -130,6 +130,7 @@ function mosQueueTest(workflow, mode, requestId) {
 /** Read properties only: never compete for the document worker's script lock. */
 function mosBridgeDocumentActive_() {
   try {
+    if (PropertiesService.getScriptProperties().getProperty('MOS_DOCUMENT_SWITCH')) return true;
     const s = JSON.parse(PropertiesService.getScriptProperties().getProperty('MOS_DOCUMENT_RUN') || 'null');
     return !!s && s.state !== 'COMPLETE';
   } catch (_) { return true; } // Unreadable state must not start unrelated work.
