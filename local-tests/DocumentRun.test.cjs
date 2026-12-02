@@ -254,3 +254,48 @@ test('selected research skips unrelated queued jobs and leaves their processing 
   assert.ok(jobs.rows.length>3);
   assert.ok(jobs.rows.slice(3).every(r=>r[1]==='CT-1'&&!['QUEUED','PROCESSING'].includes(r[5])));
 });
+
+function portableSetupFixture() {
+  const t = setup(['MarketingAgent.js', 'DJEnrichmentLive.js', 'test-console/Config.js', 'test-console/DocumentRun.js']);
+  const {properties:p, context:c} = t;
+  for (const key of Object.keys(p)) delete p[key];
+  Object.assign(p, {PARSER_INPUT_FOLDER:'TEST_INPUT_FOLDER', PARSER_OUTPUT_FOLDER:'TEST_OUTPUT_FOLDER',
+    SPREADSHEET_DATA_EXTRACTION:'TEST_EXTRACTION_BOOK', CONTACT_DATABASE_SPREADSHEET_ID:'TEST_CONTACT_BOOK',
+    MOS_SHARED_PROJECT_FOLDER_ID:'TEST_PARENT_FOLDER', OPENAI_API_KEY:'test-fixture-key'});
+  c.ScriptApp = {getScriptId: () => 'NEW_TEST_SCRIPT'};
+  c.PropertiesService.getScriptProperties = () => ({
+    getProperties: () => ({...p}), getProperty: k => p[k] ?? null,
+    setProperties: (updates, erase) => {assert.equal(erase,false); Object.assign(p,updates);}
+  });
+  function file(id) {
+    const parent = id === 'TEST_CONTACT_BOOK' ? 'TEST_CONTACTS_FOLDER' : 'TEST_PARENT_FOLDER';
+    return {getId: () => id, getName: () => 'MOS DEV ' + id, isTrashed: () => false,
+      getMimeType: () => 'application/vnd.google-apps.spreadsheet', getParents: () => {
+        let available = id !== 'TEST_PARENT_FOLDER';
+        return {hasNext: () => available, next: () => {available=false; return file(parent);}};
+      }};
+  }
+  c.DriveApp = {getFolderById:file, getFileById:file};
+  c.SpreadsheetApp.openById = id => ({getId: () => id, getSheets: () => [{}]});
+  return {c,p};
+}
+test('portable setup configures a fresh Marketing console from six properties and can be repeated', () => {
+  const {c,p} = portableSetupFixture();
+  assert.equal(c.mosConfigureMarketingFromProperties_().ok, true);
+  const state = {...p};
+  assert.equal(c.mosDocumentContext_().db.getId(), p.CONTACT_DATABASE_SPREADSHEET_ID);
+  assert.equal(c.mosConfigureMarketingFromProperties_().ok, true);
+  assert.deepEqual(p,state);
+});
+test('portable setup fails before recording changes with invalid resources or an existing conflicting approval', () => {
+  for (const change of [
+    (c,p) => {delete p.OPENAI_API_KEY;},
+    (c,p) => {p.MOS_SHARED_PROJECT_FOLDER_ID='OTHER_PARENT_FOLDER';},
+    (c,p) => {p.MOS_APPROVED_DEV_RESOURCES='{"scriptId":"OTHER_SCRIPT"}';}
+  ]) {
+    const {c,p} = portableSetupFixture(); change(c,p);
+    const before = {...p};
+    assert.throws(() => c.mosConfigureMarketingFromProperties_());
+    assert.deepEqual(p,before);
+  }
+});

@@ -4,6 +4,12 @@ This controller processes one PDF using the existing Marketing Agent. It is sepa
 
 Approved experiment settings: five distinct contacts per invocation (some invocations may process fewer when time runs out), extraction effort `low`, research effort `medium`, no dollar cap. The whole document's eligible imported contacts are processed over successive invocations. Each contact can have multiple platform jobs; those are not separate contacts. Policy exclusions and unusable identities are recorded separately. Research completion does not imply identity verification, independent factual correctness, or that a profile was found. Human review/publication policy is unchanged.
 
+## Marketing setup in a fresh copy
+
+Use the full Marketing console project, including the timer-enabled manifest. In the new project's Script Properties set `MOS_SHARED_PROJECT_FOLDER_ID`, `PARSER_INPUT_FOLDER`, `PARSER_OUTPUT_FOLDER`, `SPREADSHEET_DATA_EXTRACTION`, `CONTACT_DATABASE_SPREADSHEET_ID`, and `OPENAI_API_KEY`. Use Drive IDs for the first five values. The input and processed folders must be direct children of the shared parent. Both spreadsheets may be in that parent or one folder below it. The two folders and both spreadsheets must have names starting with `MOS DEV `.
+
+Run `mosConfigureMarketingFromProperties_` once from the Apps Script editor and authorize access as the deployment owner. This creates the Marketing approvals for this script. Deploy the owner-only web app from that account and enable pickup in its console when ready. The developer fixture bridge has its own configuration.
+
 ## Existing MOS DEV setup
 
 Use the existing private staging directory and isolated MOS DEV Script ID; never push the root `.clasp.json`. Include the 18 Marketing runtime files listed in the private deployment manifest, the console files, `DocumentRun.js`, and the private `Configure.js`. Do not include `Main.js`, historical private guards, production automatic callers or unrelated root scripts. The only Marketing provider changes are optional before/after paid-request accounting hooks, inactive when the document controller is absent.
