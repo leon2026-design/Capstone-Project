@@ -3,7 +3,7 @@ import { startAudioIntake } from "../src/browser/audioIntakeServer";
 startAudioIntake().then(app => {
   console.log(`Audio / Mediabase local intake: ${app.origin}`);
   console.log("Open that address on this computer. Select files or a folder, then click Inspect selected audio.");
-  console.log("Temporary local copies only. No paid APIs, Google writes, approvals or Mediabase submissions. Ctrl+C to stop.");
+  console.log("Temporary local copies only. Explicit local review and mock form filling only. No paid APIs, Google writes or submissions. Ctrl+C to stop.");
   let stopping = false;
   const stop = () => {
     if (stopping) return;

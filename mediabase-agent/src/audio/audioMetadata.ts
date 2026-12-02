@@ -21,6 +21,8 @@ export type AudioMetadata = {
   genre?: string | null;
   year?: string | null;
   date?: string | null;
+  /** Explicit release-date tag, separate from a general or recording date. */
+  releaseDate?: string | null;
   comments?: string | null;
   /** Normalized embedded ISRC when every embedded value agrees on one valid ISRC. */
   isrc: string | null;
@@ -182,7 +184,8 @@ export async function extractAudioMetadata(filePath: string): Promise<AudioExtra
   const albumArtist = firstText([parsed.common.albumartist]);
   const genre = firstText(parsed.common.genre);
   const year = parsed.common.year ? String(parsed.common.year) : null;
-  const date = firstText([parsed.common.date, parsed.common.releasedate]);
+  const releaseDate = firstText([parsed.common.releasedate]);
+  const date = firstText([parsed.common.date, releaseDate]);
   const comments = firstText((parsed.common.comment ?? []).map((item) => item.text));
 
   return {
@@ -208,6 +211,7 @@ export async function extractAudioMetadata(filePath: string): Promise<AudioExtra
       ...(genre ? { genre } : {}),
       ...(year ? { year } : {}),
       ...(date ? { date } : {}),
+      ...(releaseDate ? { releaseDate } : {}),
       ...(comments ? { comments } : {})
     }
   };

@@ -7,6 +7,9 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
 
+import { compareFormState, type ExpectedFormState, type ObservedFormState } from "../submission/formPreflight";
+import { validateAudioFormReview, type AudioFormReview } from "../audio/audioFormPreparation";
+
 const { safeEnv } = require("../../../scripts/test-suite.cjs") as {
   safeEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
 };
@@ -36,11 +39,13 @@ export function validateIntakeRequest(value: unknown): IntakeRequest {
   return v;
 }
 
-async function runInspection(file: string, mbRoot: string): Promise<unknown> {
+async function runInspection(file: string, mbRoot: string, review?: AudioFormReview, relativePath?: string): Promise<unknown> {
+  const reviewPath = join(dirname(file), "review.json");
+  if (review) await fs.writeFile(reviewPath, JSON.stringify(review), { flag: "wx", mode: 0o600 });
   return new Promise((done, fail) => {
     const child = spawn(process.execPath, [
       "--max-old-space-size=512", "--import", "tsx",
-      join(mbRoot, "scripts/audioIntakeFile.ts"), file
+      ...review ? [join(mbRoot, "scripts/audioFormFile.ts"), file, reviewPath, relativePath!] : [join(mbRoot, "scripts/audioIntakeFile.ts"), file]
     ], {
       cwd: mbRoot,
       shell: false,
@@ -79,7 +84,7 @@ async function runInspection(file: string, mbRoot: string): Promise<unknown> {
       if (failed) return fail(Error("RESULT_TOO_LARGE"));
       try {
         const result = JSON.parse(stdout);
-        if (!["PASSED", "BLOCKED", "FAILED"].includes(result.status) ||
+        if (!["PASSED", "BLOCKED", "FAILED", "FORM_PREVIEW_PREPARED"].includes(result.status) ||
             ![0, 1].includes(code ?? -1)) throw Error();
         done(result);
       } catch {
@@ -101,6 +106,11 @@ export async function startAudioIntake(options: {
   const pending = new Set<Promise<void>>();
   const temporaryDirectories = new Set<string>();
   let closing = false;
+  const previews = new Map<string, { plan: ExpectedFormState; expires: number }>();
+  const expiryTimer = setInterval(() => {
+    for (const [id, item] of previews) if (item.expires < Date.now()) previews.delete(id);
+  }, 60_000);
+  expiryTimer.unref();
 
   const json = (res: ServerResponse, code: number, value: unknown) => {
     if (!res.destroyed) {
@@ -110,12 +120,13 @@ export async function startAudioIntake(options: {
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    const path = req.url;
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     res.setHeader("Content-Security-Policy",
-      "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+      `default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-src 'self'; img-src 'none'; frame-ancestors ${path === "/form-preview" ? "'self'" : "'none'"}; base-uri 'none'; form-action 'none'`);
 
     if (closing || req.headers.host !== new URL(origin).host) {
       return json(res, 403, { error: "LOCAL_HOST_REQUIRED" });
@@ -124,13 +135,12 @@ export async function startAudioIntake(options: {
       return json(res, 403, { error: "SAME_ORIGIN_REQUIRED" });
     }
 
-    const path = req.url;
-    if (req.method === "GET" && ["/", "/app.js", "/style.css", "/review.js"].includes(path ?? "")) {
+    if (req.method === "GET" && ["/", "/app.js", "/style.css", "/review.js", "/form-fields.js", "/form-flow.js", "/form-preview", "/form-preview.css"].includes(path ?? "")) {
       if (req.headers["sec-fetch-site"] === "cross-site" &&
           req.headers["sec-fetch-mode"] !== "navigate") {
         return json(res, 403, { error: "SAME_ORIGIN_REQUIRED" });
       }
-      const name = path === "/" ? "index.html" : path!.slice(1);
+      const name = path === "/" ? "index.html" : path === "/form-preview" ? "form-preview.html" : path!.slice(1);
       const body = (await fs.readFile(join(assets, name), "utf8"))
         .replace("__INTAKE_TOKEN__", token)
         .replace("__MAX_FILE_BYTES__", String(INTAKE_LIMITS.maxFileBytes));
@@ -146,7 +156,37 @@ export async function startAudioIntake(options: {
       return;
     }
 
-    if (req.method !== "POST" || path !== "/api/file") {
+    if (req.method === "POST" && path === "/api/verify-form") {
+      if (req.headers.origin !== origin || req.headers["x-intake-token"] !== token ||
+          req.headers["sec-fetch-site"] === "cross-site") {
+        return json(res, 403, { error: "SESSION_REQUIRED" });
+      }
+      try {
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 64 * 1024) return json(res, 413, { error: "OBSERVATION_TOO_LARGE" });
+          chunks.push(Buffer.from(chunk));
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const saved = previews.get(body.previewId);
+        if (!saved || saved.expires < Date.now()) {
+          return json(res, 409, { error: "PREVIEW_EXPIRED_PREPARE_AGAIN" });
+        }
+        const observed = body.observed as ObservedFormState;
+        const failures = compareFormState(saved.plan, observed);
+        return json(res, 200, {
+          verified: failures.length === 0,
+          failures,
+          submissionAttempts: 0,
+          readyForSubmission: false
+        });
+      } catch {
+        return json(res, 400, { error: "INVALID_FORM_OBSERVATION" });
+      }
+    }
+    if (req.method !== "POST" || !["/api/file", "/api/prepare-form"].includes(path ?? "")) {
       return json(res, 404, { error: "NOT_FOUND" });
     }
     if (req.headers.origin !== origin ||
@@ -157,6 +197,7 @@ export async function startAudioIntake(options: {
     if (busy) return json(res, 409, { error: "ANOTHER_FILE_RUNNING" });
 
     let input: IntakeRequest;
+    let review: AudioFormReview | undefined;
     try {
       if (typeof req.headers["x-audio-selection"] !== "string" ||
           req.headers["x-audio-selection"].length > 10000) throw Error();
@@ -169,6 +210,22 @@ export async function startAudioIntake(options: {
           Number(req.headers["content-length"]) !== input.size) throw Error();
     } catch {
       return json(res, 400, { error: "INVALID_FILE_SELECTION" });
+    }
+
+    if (path === "/api/prepare-form") {
+      try {
+        if (typeof req.headers["x-audio-review"] !== "string" ||
+            req.headers["x-audio-review"].length > 32768) throw Error("INVALID_REVIEW");
+        review = validateAudioFormReview(JSON.parse(
+          decodeURIComponent(req.headers["x-audio-review"])
+        ));
+      } catch (error) {
+        const message = String((error as Error).message);
+        return json(res, 400, {
+          error: "INVALID_REVIEW",
+          reason: /^[A-Z_]+(?::[a-zA-Z]+)?$/.test(message) ? message : "INVALID_REVIEW"
+        });
+      }
     }
 
     if (fileCount >= INTAKE_LIMITS.maxFiles ||
@@ -208,8 +265,25 @@ export async function startAudioIntake(options: {
         throw Error("UPLOAD_INTEGRITY_FAILED");
       }
 
-      const result = await runInspection(copy, mbRoot);
-      responseValue = {
+      const result = await runInspection(copy, mbRoot, review, input.relativePath);
+      if (review) {
+        for (const [key, item] of previews) {
+          if (item.expires < Date.now()) previews.delete(key);
+        }
+        const prepared = result as {
+          status: string;
+          previewId: string;
+          plan: ExpectedFormState
+        };
+        if (prepared.status === "FORM_PREVIEW_PREPARED") {
+          if (previews.size >= 100) previews.delete(previews.keys().next().value!);
+          previews.set(prepared.previewId, {
+            plan: structuredClone(prepared.plan),
+            expires: Date.now() + 15 * 60 * 1000
+          });
+        }
+      }
+      responseValue = review ? result : {
         relativePath: input.relativePath,
         selectedBytesSha256: input.sha256,
         sourceAccess: "BROWSER_READ_ONLY",
@@ -240,7 +314,7 @@ export async function startAudioIntake(options: {
     json(res, responseCode, responseValue);
   };
 
-  const server = createServer((req, res) => {
+  const server = createServer({ maxHeaderSize: 64 * 1024 }, (req, res) => {
     const task = handle(req, res).catch(() =>
       json(res, 500, { error: "LOCAL_PROCESSING_FAILED" })
     );
@@ -270,6 +344,8 @@ export async function startAudioIntake(options: {
     close() {
       return closePromise ??= (async () => {
         closing = true;
+        previews.clear();
+        clearInterval(expiryTimer);
         const closed = new Promise<void>((done, fail) =>
           server.close(error => error ? fail(error) : done())
         );

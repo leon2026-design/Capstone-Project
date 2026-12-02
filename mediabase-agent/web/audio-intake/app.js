@@ -16,6 +16,7 @@ function controls() {
   $('inspect').disabled = busy || selecting || !selected.length;
   $('stop').disabled = !busy || stopping;
   $('json').disabled = $('csv').disabled = busy || !rows.length;
+  window.AudioFormFlow?.refreshControls();
 }
 
 function render() {
@@ -57,6 +58,7 @@ function render() {
     $('rows').append(tr);
   }
 
+  window.AudioFormFlow?.resultsChanged(rows);
   const count = status => rows.filter(r => r.result?.status === status).length;
   $('summary').textContent =
     `${rows.length} results · ${count('PASSED')} passed · ` +
@@ -151,6 +153,7 @@ async function choose(items, fromDrop = false) {
     }
 
     selected = next;
+    window.AudioFormFlow?.selectionChanged(next);
     ignored = skipped;
     rows = [];
     render();
@@ -308,6 +311,7 @@ function report() {
     generatedAt: new Date().toISOString(),
     actualApiCalls: 0,
     productionSubmissions: 0,
+    formPreview: window.AudioFormFlow?.report() ?? null,
     sourceAccess: 'BROWSER_READ_ONLY',
     originalDiskFilesRehashed: false,
     note: 'Technical tests of temporary uploaded copies, not metadata approval or submission readiness. Original disk files were not opened for writing. Downloaded reports contain metadata.',
@@ -382,4 +386,10 @@ $('back-to-console').addEventListener('click', () => {
   )) return;
 
   history.back();
+});
+
+window.AudioFormFlow.connect({
+  isBusy: () => busy || selecting,
+  setBusy: value => { busy = value; controls(); },
+  token
 });

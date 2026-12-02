@@ -1,0 +1,83 @@
+
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 800px;
+      margin: 40px auto;
+      padding: 20px;
+    }
+
+    form {
+      display: grid;
+      gap: 12px;
+    }
+
+    fieldset {
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 16px;
+      margin-top: 12px;
+    }
+
+    legend {
+      font-weight: 600;
+      padding: 0 8px;
+    }
+
+    label {
+      display: block;
+      margin-top: 10px;
+      font-weight: 500;
+    }
+
+    input, textarea {
+      box-sizing: border-box;
+      width: 100%;
+      padding: 10px;
+      margin-top: 6px;
+      font: inherit;
+    }
+
+    textarea {
+      min-height: 100px;
+      resize: vertical;
+    }
+
+    .radio-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .radio-row input {
+      width: auto;
+      margin: 0;
+    }
+
+    .declaration-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 8px;
+    }
+
+    .declaration-group label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 0;
+      font-weight: normal;
+    }
+
+    .declaration-group input {
+      width: auto;
+      margin: 0;
+    }
+
+    button {
+      margin-top: 24px;
+      padding: 10px 20px;
+      width: fit-content;
+    }
+
+input:disabled,textarea:disabled{color:#172b4d;background:#f5f7fa;opacity:1}

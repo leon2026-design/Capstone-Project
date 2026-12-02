@@ -65,3 +65,15 @@ footer { color: #526581; font-size: 14px; padding-bottom: 28px; }
 }
 .review-finding summary { cursor: pointer; font-weight: 600; }
 .review-finding li { overflow-wrap: anywhere; }
+
+.review-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.review-fields label{display:flex;flex-direction:column;font-weight:600}
+.review-fields small{font-weight:400;color:#526581;margin-top:4px}
+#audio-review input:not([type=checkbox]),#audio-review textarea,#audio-review select,#submitter-profile input{font:inherit;padding:10px;border:1px solid #a9b8cc;border-radius:5px;max-width:100%;width:100%}
+#submitter-setup summary { cursor: pointer; font-weight: 600; }
+#audio-review fieldset{margin:20px 0;padding:16px;border:1px solid #dce1e8;border-radius:6px}
+#audio-review fieldset label{display:block;margin:12px 0}
+#prepared-form{width:100%;height:900px;border:1px solid #dce1e8;border-radius:8px}
+#form-workflow-status{padding:12px;background:#f4f8fc}
+.selected-file-name{overflow-wrap:anywhere;font-weight:600}
+[hidden]{display:none!important}
