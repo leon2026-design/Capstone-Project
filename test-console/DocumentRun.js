@@ -97,14 +97,18 @@ function mosDocumentEmpty_(ctx) {
   mosDocumentRequire_(!ctx.p.MA06_CONTACT_IDS && !ctx.p.MA06_ENRICHMENT_LEASE && !ctx.p.MA_RUN_LEASE,
     'STALE_COHORT_OR_LEASE');
 }
-function mosDocumentIds_(db) {
+function mosDocumentIds_(db, reportUrl) {
   const master = db.getSheetByName('Master_Contacts');
   if (!master || master.getLastRow() < 2) return [];
   const rows = master.getDataRange().getDisplayValues(), column = rows[0].indexOf('Contact ID');
   mosDocumentRequire_(column >= 0, 'MASTER_HEADERS_INVALID');
   const ids = rows.slice(1).filter(r => r.some(v => String(v).trim())).map(r => r[column]);
   mosDocumentRequire_(ids.every(Boolean) && new Set(ids).size === ids.length, 'INVALID_IMPORTED_CONTACT_IDS');
-  return ids.sort();
+  if (!reportUrl) return ids.sort();
+  const sourceColumn = rows[0].indexOf('Sources');
+  mosDocumentRequire_(sourceColumn >= 0, 'MASTER_HEADERS_INVALID');
+  return rows.slice(1).filter(r => String(r[sourceColumn]).split(/\r?\n/).includes(reportUrl))
+    .map(r => r[column]).sort();
 }
 function mosDocumentDigest_(ids) { return marketingDigest_(Utilities.newBlob(ids.join('\n')).getBytes()); }
 function mosDocumentJobs_(ctx) {
@@ -116,26 +120,44 @@ function mosDocumentFreeze_(ctx, s, ids) {
   const targets = djEnrichmentReadTargets(ctx.db).filter(t => t.contactId && djEnrichmentIdentity(t).usable);
   const eligible = new Set(targets.map(t => t.contactId));
   const rows = ids.map(id => [id, eligible.has(id) ? 'ELIGIBLE' : 'POLICY_OR_IDENTITY_EXCLUDED']);
-  const sheet = ctx.db.getSheetByName('MOS_Document_Cohort') || ctx.db.insertSheet('MOS_Document_Cohort');
-  if (sheet.getLastRow()) {
-    mosDocumentRequire_(JSON.stringify(sheet.getDataRange().getDisplayValues()) === JSON.stringify([['Contact ID','Eligibility'], ...rows]), 'COHORT_MANIFEST_ALREADY_EXISTS');
-    s.eligibilityDigest = mosDocumentDigest_(rows.map(r => r.join('|'))); return;
+  const name = s.sharedBooks ? 'MOS_Pickup_Cohorts' : 'MOS_Document_Cohort';
+  const sheet = ctx.db.getSheetByName(name) || ctx.db.insertSheet(name);
+  const headers = s.sharedBooks ? ['Run ID','Contact ID','Eligibility'] : ['Contact ID','Eligibility'];
+  if (!sheet.getLastRow()) sheet.appendRow(headers);
+  const existing = mosDocumentManifest_(ctx, s);
+  if (existing.length) {
+    mosDocumentRequire_(JSON.stringify(existing) === JSON.stringify(rows), 'COHORT_MANIFEST_ALREADY_EXISTS');
+  } else if (rows.length) {
+    const start = sheet.getLastRow() + 1;
+    const values = s.sharedBooks ? rows.map(r => [s.runId, ...r]) : rows;
+    ensureSheetRowCapacity(sheet, start + rows.length - 1);
+    sheet.getRange(start, 1, values.length, headers.length).setValues(values);
   }
-  ensureSheetRowCapacity(sheet, rows.length + 1);
-  sheet.getRange(1,1,rows.length + 1,2).setValues([['Contact ID','Eligibility'], ...rows]);
   s.eligibilityDigest = mosDocumentDigest_(rows.map(r => r.join('|')));
 }
+function mosDocumentManifest_(ctx, s) {
+  const sheet = ctx.db.getSheetByName(s.sharedBooks ? 'MOS_Pickup_Cohorts' : 'MOS_Document_Cohort');
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const rows = sheet.getDataRange().getDisplayValues().slice(1);
+  return s.sharedBooks ? rows.filter(r => r[0] === s.runId).map(r => r.slice(1)) : rows;
+}
 function mosDocumentProgress_(ctx, s) {
-  const ids = mosDocumentIds_(ctx.db), jobs = mosDocumentJobs_(ctx);
+  const checkpoint = JSON.parse(PropertiesService.getScriptProperties().getProperty('MA_REPORT_' + s.documentId) || 'null');
+  let ids;
+  if (s.sharedBooks) {
+    const imported = checkpoint?.state === 'IMPORTED';
+    if (imported) mosDocumentRequire_(Number.isInteger(checkpoint.sheetId), 'REPORT_TAB_ID_MISSING');
+    const url = imported && ctx.source.getUrl().split('#')[0] + '#gid=' + checkpoint.sheetId;
+    ids = imported ? mosDocumentIds_(ctx.db, url) : [];
+  } else ids = mosDocumentIds_(ctx.db);
+  const jobs = mosDocumentJobs_(ctx).filter(j => !s.sharedBooks || ids.includes(j[1]));
   const platforms = s.platforms || [];
-  const cohort = ctx.db.getSheetByName('MOS_Document_Cohort');
-  const manifest = cohort && cohort.getLastRow() > 1 ? cohort.getDataRange().getDisplayValues().slice(1) : [];
+  const manifest = mosDocumentManifest_(ctx, s);
   if (s.phase === 'RESEARCH' || s.phase === 'COMPLETE')
     mosDocumentRequire_(mosDocumentDigest_(manifest.map(r => r.join('|'))) === s.eligibilityDigest, 'COHORT_MANIFEST_CHANGED');
   const eligible = manifest.filter(r => r[1] === 'ELIGIBLE').map(r => r[0]);
   const completed = eligible.filter(id => platforms.every(platform => jobs.some(j => j[1] === id && j[3] === platform &&
     !['QUEUED','PROCESSING'].includes(j[5]))));
-  const checkpoint = JSON.parse(PropertiesService.getScriptProperties().getProperty('MA_REPORT_' + s.documentId) || 'null');
   const job = marketingLoadJob_(s.documentId);
   return {ids, jobs, eligible, completed, imported: checkpoint?.state === 'IMPORTED',
     sectionsDone: job ? job.sections.filter(x => x.done).length : null,
@@ -164,12 +186,18 @@ function mosDocumentSnapshot_(ctx, s) {
   if (!s) return {ready: true, run: null, settings: {contactsPerBatch: 5, extractionEffort: 'low', researchEffort: 'medium',
     reviewEachBatch: ctx.p.MOS_DOCUMENT_REVIEW_EACH_BATCH === 'true', budget: 'No dollar cap — one document'}};
   const x = mosDocumentProgress_(ctx, s);
+  const candidateSheet = ctx.db.getSheetByName('DJ_Enrichment_Candidates');
+  let candidates = Math.max(0, (candidateSheet?.getLastRow() || 1) - 1);
+  if (s.sharedBooks && candidates) {
+    candidates = candidateSheet.getDataRange().getDisplayValues().slice(1)
+      .filter(row => x.ids.includes(row[2]) && row[12] === 'PENDING_REVIEW').length;
+  }
   return {schemaVersion: 'document-run/1', ready: true, run: {runId: s.runId, documentName: s.documentName, state: s.state, phase: s.phase,
     code: s.code || '', reviewEachBatch: !!s.reviewEachBatch, busy: !!s.lease && s.lease.expiresAt > Date.now(), updatedAt: s.updatedAt,
     contactsImported: x.ids.length, eligibleContacts: x.eligible.length, excludedContacts: x.ids.length - x.eligible.length,
     contactsResearched: x.completed.length, platformJobs: x.jobs.length, sectionsDone: x.sectionsDone, sectionsTotal: x.sectionsTotal,
     imported: x.imported, archived: x.imported && mosDocumentParents_(DriveApp.getFileById(s.documentId), ctx.p.PARSER_OUTPUT_FOLDER),
-    candidates: Math.max(0, (ctx.db.getSheetByName('DJ_Enrichment_Candidates')?.getLastRow() || 1) - 1),
+    candidates,
     usage: mosDocumentUsage_(ctx, s.runId), contactsUrl: ctx.db.getUrl(), extractionUrl: ctx.source.getUrl()}};
 }
 function mosGetDocumentStatus() {
@@ -189,10 +217,16 @@ function mosStartDocument_(pickupId) {
   try {
     mosDocumentLock_(() => {
       const ctx = mosDocumentContext_();
-      if (mosDocumentRead_()) return;
-      if (pickupId) mosRequirePickupItem_(pickupId);
-      else mosRequireManualSetup_();
-      mosDocumentEmpty_(ctx);
+      const previous = mosDocumentRead_();
+      if (pickupId) {
+        mosRequirePickupItem_(pickupId);
+        if (previous?.documentId === pickupId) return;
+        mosDocumentRequire_(!previous || (previous.state === 'COMPLETE' && !previous.lease), 'FINISH_CURRENT_DOCUMENT_FIRST');
+      } else {
+        if (previous) return;
+        mosRequireManualSetup_();
+        mosDocumentEmpty_(ctx);
+      }
       const file = mosDocumentInput_(ctx, pickupId, false, !!pickupId);
       const master = ctx.db.getSheetByName('Master_Contacts') || ctx.db.insertSheet('Master_Contacts');
       if (!master.getLastRow()) master.getRange(1,1,1,MASTER_CONTACT_HEADERS.length).setValues([MASTER_CONTACT_HEADERS]);
@@ -201,7 +235,7 @@ function mosStartDocument_(pickupId) {
         digest: marketingDigest_(file.getBlob().getBytes()), state: 'RUNNING', phase: 'EXTRACTION',
         platforms: djEnrichmentLiveSettings_(PropertiesService.getScriptProperties()).platforms,
         cohortDigest: '', lease: null, stalled: 0,
-        scheduled: !!pickupId, reviewEachBatch: !pickupId && ctx.p.MOS_DOCUMENT_REVIEW_EACH_BATCH === 'true',
+        scheduled: !!pickupId, sharedBooks: !!pickupId, reviewEachBatch: !pickupId && ctx.p.MOS_DOCUMENT_REVIEW_EACH_BATCH === 'true',
         createdAt: new Date().toISOString()});
     });
     return mosGetDocumentStatus();
@@ -246,9 +280,9 @@ function mosAdvanceDocument_(runId, pickupId) {
       if (s.phase === 'RESEARCH') {
         mosDocumentRequire_(x.imported && mosDocumentDigest_(x.ids) === s.cohortDigest, 'IMPORTED_COHORT_CHANGED');
         mosDocumentRequire_(x.jobs.every(j => x.ids.includes(j[1])), 'OUT_OF_COHORT_JOB');
-        const pending = [...new Set(x.jobs.filter(j => ['QUEUED','PROCESSING'].includes(j[5])).map(j => j[1]))];
-        mosDocumentRequire_(pending.length <= 5, 'OVERSIZED_PENDING_BATCH');
-        const batch = pending.length ? pending : x.eligible.filter(id => !x.completed.includes(id)).slice(0,5);
+        const pending = [...new Set(x.jobs.filter(j => ['QUEUED','PROCESSING'].includes(j[5]) && (!s.sharedBooks || x.eligible.includes(j[1]))).map(j => j[1]))];
+        mosDocumentRequire_(s.sharedBooks || pending.length <= 5, 'OVERSIZED_PENDING_BATCH');
+        const batch = pending.length ? pending.slice(0,5) : x.eligible.filter(id => !x.completed.includes(id)).slice(0,5);
         if (!batch.length) { s.state = 'COMPLETE'; s.phase = 'COMPLETE'; s.code = 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED'; mosDocumentSave_(s); return null; }
         PropertiesService.getScriptProperties().setProperty('MA06_CONTACT_IDS', batch.join(','));
         s.batch = batch;
@@ -259,14 +293,14 @@ function mosAdvanceDocument_(runId, pickupId) {
     if (!owned) return mosGetDocumentStatus();
     MOS_DOCUMENT_EXECUTION = {runId: owned.runId, leaseId: owned.lease.id, pickupId: owned.scheduled ? owned.documentId : null};
     if (owned.phase === 'EXTRACTION') runMarketingAgent();
-    else runDJEnrichmentLive();
+    else runDJEnrichmentLive(owned.sharedBooks ? owned.batch : undefined);
     mosDocumentLock_(() => {
       const ctx = mosDocumentContext_(), s = mosDocumentRead_();
       mosDocumentRequire_(s.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');
       const x = mosDocumentProgress_(ctx, s);
       if (s.phase === 'EXTRACTION' && x.imported) {
         mosDocumentInput_(ctx, s.documentId, true, s.scheduled);
-        mosDocumentRequire_(x.ids.length > 0, 'NO_IMPORTED_CONTACTS');
+        mosDocumentRequire_(s.sharedBooks || x.ids.length > 0, 'NO_IMPORTED_CONTACTS');
         mosDocumentFreeze_(ctx, s, x.ids);
         s.cohortDigest = mosDocumentDigest_(x.ids); s.phase = 'RESEARCH'; s.stalled = 0;
       } else if (s.phase === 'RESEARCH') {
@@ -304,10 +338,11 @@ function mosDocumentBeforeRequest_(phase, model) {
   if (phase === 'research') {
     const ids = String(ctx.p.MA06_CONTACT_IDS || '').split(',').filter(Boolean);
     mosDocumentRequire_(ids.length > 0 && ids.length <= 5 && JSON.stringify(ids) === JSON.stringify(s.batch), 'RESEARCH_BATCH_CHANGED');
-    const all = mosDocumentIds_(ctx.db);
+    const progress = mosDocumentProgress_(ctx, s);
+    const all = progress.ids;
     mosDocumentRequire_(mosDocumentDigest_(all) === s.cohortDigest, 'IMPORTED_COHORT_CHANGED');
-    mosDocumentRequire_(mosDocumentJobs_(ctx).every(j => all.includes(j[1]) &&
-      (!['QUEUED','PROCESSING'].includes(j[5]) || ids.includes(j[1]))), 'OUT_OF_COHORT_JOB');
+    mosDocumentRequire_(progress.jobs.every(j => all.includes(j[1]) &&
+      (!['QUEUED','PROCESSING'].includes(j[5]) || s.sharedBooks || ids.includes(j[1]))), 'OUT_OF_COHORT_JOB');
   }
   const sheet = ctx.db.getSheetByName(MOS_DOCUMENT_USAGE) || ctx.db.insertSheet(MOS_DOCUMENT_USAGE);
   if (!sheet.getLastRow()) sheet.appendRow(MOS_DOCUMENT_USAGE_HEADERS);

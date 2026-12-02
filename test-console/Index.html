@@ -16,7 +16,7 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <button id="next-document">Prepare next document</button><p id="next-document-status" role="status">Preparation does not start paid work. New demos pause after each research batch of up to five contacts.</p>
 </section>
 <section class="service"><h2>Daily report pickup</h2>
-<p>Check MOS DEV Input around 6 p.m. Eastern. Each queued PDF gets its own extraction and contacts sheets. Paid research runs in the background.</p>
+<p>Check MOS DEV Input around 6 p.m. Eastern. Reports share one extraction spreadsheet and one contacts database. Paid research runs in the background.</p>
 <button id="daily-on" disabled>Enable daily pickup at 6 p.m.</button><button id="daily-off" disabled>Turn off automation</button>
 <p id="daily-status" role="status">Reading schedule…</p></section>
 <details id="developer-tests"><summary>Developer regression checks (fixtures)</summary>
@@ -103,7 +103,7 @@ function pickupRpc() {
   });
 }
 el('daily-on').onclick = () => {
-  if (confirm('Schedule paid extraction and research for every PDF picked up from MOS DEV Input, with no dollar cap? Each report uses fresh DEV spreadsheets.')) pickupRpc().mosSetDailyPickup(true);
+  if (confirm('Schedule paid extraction and research for every PDF picked up from MOS DEV Input, with no dollar cap? All reports use the configured DEV extraction spreadsheet and contacts database.')) pickupRpc().mosSetDailyPickup(true);
 };
 el('daily-off').onclick = () => pickupRpc().mosSetDailyPickup(false);
 pickupRpc().mosGetPickupStatus();

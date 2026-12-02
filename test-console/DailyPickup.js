@@ -104,25 +104,17 @@ function mosPickupFinish_(p, id) {
   p.deleteProperty(MOS_PICKUP.active);
 }
 
-// Save the new workbook ID before moving it. An interrupted move reuses the same book.
-function mosPickupBook_(p, job, role, oldId) {
-  const parent = DriveApp.getFileById(oldId).getParents().next();
-  if (!job[role]) {
-    const book = SpreadsheetApp.create('MOS DEV ' + role + ' ' + job.id);
-    job[role] = book.getId();
-    p.setProperty(MOS_PICKUP.item + job.id, JSON.stringify(job));
-  }
-  const file = DriveApp.getFileById(job[role]);
-  if (!mosDocumentParents_(file, parent.getId())) file.moveTo(parent);
-  return job[role];
-}
-
 function mosPickupStep_(p, job) {
   const pending = JSON.parse(p.getProperty('MOS_DOCUMENT_SWITCH') || 'null');
   if (pending) {
     mosDocumentRequire_(pending.requestId === job.requestId, 'FINISH_PENDING_DOCUMENT_SETUP_FIRST');
+
+    // Finish an already journaled switch from the previous release once.
+    const result = mosPrepareDocument_(job.Extraction, job.Contacts, job.requestId, 'PREPARE_NEW_RUN', job.id);
+    mosDocumentRequire_(result.ok, result.code || 'DOCUMENT_SETUP_FAILED');
+    return 'Recovered the previous document setup.';
   }
-  const run = pending ? null : mosDocumentRead_();
+  const run = mosDocumentRead_();
   if (run && run.documentId === job.id && run.state === 'COMPLETE') {
     mosDocumentLock_(() => mosPickupFinish_(p, job.id));
     return 'Report complete.';
@@ -136,24 +128,11 @@ function mosPickupStep_(p, job) {
     mosDocumentRequire_(result.run.state !== 'PAUSED', result.run.code || 'DOCUMENT_PAUSED');
     return 'Processing ' + result.run.documentName;
   }
-  if (!pending) {
-    mosDocumentContext_();
-    const file = DriveApp.getFileById(job.id);
-    if (file.isTrashed() || !mosDocumentParents_(file, p.getProperty('PARSER_INPUT_FOLDER'))) {
-      mosDocumentLock_(() => mosPickupFinish_(p, job.id));
-      return 'Skipped a PDF removed from Input.';
-    }
-  }
-  if (pending || run) {
-    if (!pending) mosDocumentLock_(() => {
-      mosRequirePickupItem_(job.id);
-      mosPickupBook_(p, job, 'Extraction', p.getProperty('SPREADSHEET_DATA_EXTRACTION'));
-      mosPickupBook_(p, job, 'Contacts', p.getProperty('CONTACT_DATABASE_SPREADSHEET_ID'));
-    });
-    const result = mosPrepareDocument_(job.Extraction, job.Contacts, job.requestId, 'PREPARE_NEW_RUN', job.id);
-    mosDocumentRequire_(result.ok, result.code || 'DOCUMENT_SETUP_FAILED');
-    // The Marketing runtime reads spreadsheet IDs when each invocation starts.
-    return 'Fresh report spreadsheets prepared.';
+  mosDocumentContext_();
+  const file = DriveApp.getFileById(job.id);
+  if (file.isTrashed() || !mosDocumentParents_(file, p.getProperty('PARSER_INPUT_FOLDER'))) {
+    mosDocumentLock_(() => mosPickupFinish_(p, job.id));
+    return 'Skipped a PDF removed from Input.';
   }
   const result = mosStartDocument_(job.id);
   mosDocumentRequire_(result.ready && result.run, result.code || 'DOCUMENT_START_FAILED');

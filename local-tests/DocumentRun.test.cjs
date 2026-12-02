@@ -163,7 +163,8 @@ test('review-each-batch pauses after five and Resume advances the same cohort',(
 
 test('daily clock snapshots two PDFs once and completes separate sessions after the browser closes', () => {
   const t=rotationFixture(), {c,p}=t, timers=new Map(), order=[];
-  const oldRows=JSON.stringify(t.master.rows);
+  const oldIds=t.master.rows.slice(1).map(r=>r[0]);
+  const bindings=[p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID];
   let counter=0, scans=0;
   const iter=items=>{let i=0;return {hasNext:()=>i<items.length,next:()=>items[i++]};};
   c.ScriptApp={getProjectTriggers:()=>Array.from(timers.values()), deleteTrigger:x=>timers.delete(x.getUniqueId()),
@@ -179,25 +180,24 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   }
   add('A');add('B');
   t.ctx.input.getFilesByType=()=>{scans++;return iter(Object.values(reports).filter(f=>c.mosDocumentParents_(f,'INPUT')));};
-  c.SpreadsheetApp.create=name=>{
-    const id='NEW_BOOK_ID_'+(++counter);let parent='ROOT';
-    t.files[id]={getId:()=>id,getName:()=>name,getMimeType:()=> 'application/vnd.google-apps.spreadsheet',isTrashed:()=>false,
-      getParents:()=>iter([{getId:()=>parent}]),moveTo:f=>{parent=f.getId();}};
-    return t.books[id]=new Book(id,[new Sheet('Sheet1',1,[])]);
-  };
+  c.SpreadsheetApp.create=()=>assert.fail('Daily pickup must reuse both spreadsheets');
+  const researchBatches=[];
   c.runMarketingAgent=()=>{
-    const s=c.mosDocumentRead_(),db=t.books[p.CONTACT_DATABASE_SPREADSHEET_ID];
-    order.push('extract '+s.documentId);
-    db.getSheetByName('Master_Contacts').appendRow(BASE_HEADERS.map(h=>h==='Contact ID'?'CT-'+s.documentId:''));
-    p['MA_REPORT_'+s.documentId]=JSON.stringify({state:'IMPORTED'});
-    reports[s.documentId].archive();
+    const {documentId}=c.mosDocumentRead_();
+    order.push('extract '+documentId);
+    const names=documentId==='A'?['Shared DJ','First DJ']:['Shared DJ','Second DJ'];
+    const records=names.map(name=>({'Name / DJ Alias':name,'Email Address':name.replace(' ','')+'@example.test',
+      'Report Source ID':documentId,'Campaign / Release':'Release '+documentId}));
+    const sheet=t.addReport(records,undefined,documentId==='A'?123:456);
+    c.importReportContactsUnlocked_([sheet.getSheetId()]);
+    p['MA_REPORT_'+documentId]=JSON.stringify({state:'IMPORTED',sheetId:sheet.getSheetId()});
+    reports[documentId].archive();
   };
-  c.djEnrichmentReadTargets=()=>[{contactId:'CT-'+c.mosDocumentRead_().documentId,name:'DJ'}];
-  c.runDJEnrichmentLive=()=>{
-    const s=c.mosDocumentRead_(),db=t.books[p.CONTACT_DATABASE_SPREADSHEET_ID],sh=db.insertSheet('DJ_Enrichment_Jobs');
-    order.push('research '+s.documentId);
-    sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status']);
-    for(const platform of s.platforms) sh.appendRow([platform,p.MA06_CONTACT_IDS,'',platform,'fixture','NOT_FOUND']);
+  const originalResearch=c.runDJEnrichmentLive;
+  c.runDJEnrichmentLive=selected=>{
+    order.push('research '+c.mosDocumentRead_().documentId);
+    researchBatches.push([...selected]);
+    originalResearch();
   };
   c.mosSetDailyPickup(true);c.mosSetDailyPickup(true);
   assert.equal(timers.size,1);assert.equal(scans,0);
@@ -205,8 +205,15 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   add('LATE');
   for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<20;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.deepEqual(order,['extract A','research A','extract B','research B'],JSON.stringify(p.MOS_PICKUP_STATUS));
-  assert.equal(scans,1);assert.equal(timers.size,1);assert.equal(t.archives(),3-1);
-  assert.equal(JSON.stringify(t.master.rows),oldRows);
+  assert.equal(scans,1);assert.equal(timers.size,1);assert.equal(t.archives(),0);
+  assert.deepEqual([p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID],bindings);
+  assert.deepEqual(t.master.rows.slice(1,1+oldIds.length).map(r=>r[0]),oldIds);
+  assert.equal(t.master.getLastRow(),oldIds.length+4);
+  assert.deepEqual(researchBatches.map(ids=>ids.length),[2,1]);
+  assert.equal(c.mosGetDocumentStatus().run.contactsImported,2);
+  assert.equal(c.mosGetDocumentStatus().run.contactsResearched,2);
+  assert.equal(t.books.SOURCE.getSheets().length,2);
+  assert.ok(p.MA_CONTENT_digest && p.MA_REPORT_A && p.MA_REPORT_B && p.MA_REPORT_PDF_ID);
   assert.ok(c.mosDocumentParents_(reports.LATE,'INPUT'));
   c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
   const old=p.MOS_PICKUP_BATCH_CLOCK;c.mosSetDailyPickup(false);c.mosPickupBatch_({triggerUid:old});
@@ -224,4 +231,26 @@ test('automatic parser processes only the selected file and never dispatches fol
   c.processCsvFiles=()=>assert.fail('unexpected CSV dispatch');
   assert.equal(c.processNewPDFs({owner:'test'}).processed,1);
   assert.deepEqual(processed,['selected']);
+});
+
+test('selected research skips unrelated queued jobs and leaves their processing leases alone',()=>{
+  const t=fixture();
+  importReport(t);
+  const c=t.c;
+  c.djEnrichmentReadTargets=t.legacy.read;
+  c.djEnrichmentIdentity=t.legacy.identity;
+  const provider={providerId:'offline',authorized:true,authorizedHosts:['example.test'],
+    supportedPlatforms:['INSTAGRAM','WEBSITE'],capabilities:{searchPublicProfiles:true,retrievePublicProfiles:false,normalizeUserSuppliedUrls:false},
+    usage:{},diagnostics:[],search:()=>({candidates:[]})};
+  c.djEnrichmentCreateOpenAIProvider=()=>provider;
+  const db=t.ctx.db;
+  const targets=c.djEnrichmentReadTargets(db).filter(x=>x.contactId==='CT-2');
+  c.djEnrichmentQueueTargets(db,targets,[provider],{platforms:['INSTAGRAM','WEBSITE'],maxCandidatesPerRun:2});
+  const jobs=db.getSheetByName('DJ_Enrichment_Jobs');
+  jobs.getRange(2,6).setValue('PROCESSING');
+  const before=JSON.stringify(jobs.rows.slice(1));
+  t.legacy.run(['CT-1']);
+  assert.equal(JSON.stringify(jobs.rows.slice(1,3)),before);
+  assert.ok(jobs.rows.length>3);
+  assert.ok(jobs.rows.slice(3).every(r=>r[1]==='CT-1'&&!['QUEUED','PROCESSING'].includes(r[5])));
 });

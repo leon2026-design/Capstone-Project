@@ -1248,7 +1248,7 @@ function djEnrichmentProcessQueued(ss, providers, options) {
 	};
 	const jobs = djEnrichmentReadTable(
 		ss, DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS
-	).rows.filter(row => row[5] === "QUEUED");
+	).rows.filter(row => row[5] === "QUEUED" && (!opts.acceptJob || opts.acceptJob(row)));
 	const results = [];
 	let requests = 0;
 
@@ -1673,7 +1673,7 @@ function djEnrichmentResume(ss, providers, options) {
 		);
 		const sheet = table.sheet;
 		table.rows.forEach((row, index) => {
-			if (row[5] === "PROCESSING") {
+			if (row[5] === "PROCESSING" && (!options?.acceptJob || options.acceptJob(row))) {
 				sheet.getRange(index + 2, 6, 1, 4).setValues([[
 					"QUEUED",
 					row[6],
