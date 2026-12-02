@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html><head><base target="_top"><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 20px;color:#172b4d}button,select{padding:10px 14px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f5f7;padding:16px}.notice{padding:16px;background:#fff4d6}.services{display:flex;gap:16px;flex-wrap:wrap}.service,.job{border:1px solid #dce1e8;padding:18px;margin:12px 0;border-radius:8px}.service{flex:1;min-width:250px}button:disabled{opacity:.5}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid #eee} .tablewrap{overflow:auto}li{margin:6px 0}.state{font-weight:700}details{margin:18px 0}
+</style></head><body>
+<h1>Music Operations Suite</h1><h2>Development Test Console</h2>
+<p class="notice">Marketing can process one real PDF in the approved DEV folders. This is a paid test with no dollar cap: extraction effort low, research effort medium, at most five contacts per batch. Production writes, outreach and production Mediabase submissions remain disabled.</p>
+<section class="service"><h2>Marketing — full document test</h2>
+<p>Place exactly one PDF in MOS DEV Input. Start imports that report, archives it after import, then researches all eligible imported contacts. Candidates still require human review.</p>
+<button id="document-start" disabled>Start full document test</button><button id="document-pause" disabled>Pause</button><button id="document-resume" disabled>Resume</button>
+<p id="document-status" role="status">Checking real-document configuration…</p><progress id="document-progress" value="0" max="1"></progress><pre id="document-usage">No document run yet.</pre>
+<p>Keep this page open for successive batches. Closing it stops scheduling new batches; a running batch may finish. Reopen and press Resume to continue. Pause prevents new paid requests; requests already sent may still incur charges.</p></section>
+<details id="developer-tests"><summary>Developer regression checks (fixtures)</summary>
+<p id="readiness" role="status">Checking development setup…</p><p id="worker" role="status">Checking test worker…</p>
+<label for="mode">Test depth </label><select id="mode"><option value="quick">Quick — focused fixtures, Chromium</option><option value="full">Full — complete suites, three browsers</option></select>
+<div class="services"><section class="service"><h2>Marketing</h2><p>Report import, field mapping, duplicates, DJ identities, profile evidence and recommendation checks.</p><button id="market" disabled>Run Marketing tests</button></section>
+<section class="service"><h2>Audio / Mediabase</h2><p>Audio and tag preservation, approval, journaled recovery, mock submission and duplicate prevention.</p><button id="audio" disabled>Run Audio / Mediabase tests</button></section></div>
+<details><summary>Combined check</summary><p>Runs both independent suites. A cross-agent handoff remains unimplemented.</p><button id="integrated" disabled>Run both test suites</button></details>
+<button id="refresh">Refresh status</button><button id="demo">Run offline demo</button>
+<p id="message" role="status"></p><h2>Test runs</h2><p>Jobs and results are saved in the shared Drive bridge folder. Queued jobs need an online DEV worker and this page open for dispatch. Running jobs continue if you close the page.</p><div id="jobs" aria-live="polite">No test jobs loaded.</div>
+<details><summary>Development configuration</summary><ul id="checks"></ul><h3>Other workflow capabilities</h3><ul id="workflows"></ul></details>
+<details><summary>Offline demonstration result</summary><pre id="result">No offline demo run yet.</pre></details>
+</details>
+<script>
+const el=id=>document.getElementById(id), ids=['market','audio','integrated'], submitting=new Set(), pending={};
+let bridgeReady=false,polling=false;
+function buttons(){ids.forEach(id=>el(id).disabled=!bridgeReady||submitting.has(id));}
+function fail(){el('message').textContent='Unable to read the test bridge. Run mosConfigureTestBridge in the DEV editor and authorize the requested Drive access.';polling=false;el('refresh').disabled=false;el('demo').disabled=false;buttons();}
+function list(id,items,label){el(id).replaceChildren();items.forEach(item=>{const li=document.createElement('li');li.textContent=label(item);el(id).appendChild(li);});}
+function text(parent,tag,value){const node=document.createElement(tag);node.textContent=value;parent.appendChild(node);return node;}
+function renderJobs(jobs){el('jobs').replaceChildren();if(!jobs.length){text(el('jobs'),'p','No test requests yet. Choose a service above.');return;}
+for(const job of jobs){const card=document.createElement('section');card.className='job';text(card,'h3',(job.workflow==='market'?'Marketing':job.workflow==='audio'?'Audio / Mediabase':'Both test suites')+' — '+job.mode);text(card,'p',job.state+' · '+job.stage+(job.stale?' · Progress is stale; inspect the worker before starting another run.':''));text(card,'small','Job '+job.jobId+' · '+new Date(job.createdAt).toLocaleString());
+if(job.result){text(card,'p','Worker-reported fixture results · paid API calls: 0 · production writes: 0');const wrap=document.createElement('div');wrap.className='tablewrap';const table=document.createElement('table'),head=document.createElement('tr');['Check','Status','Unique cases','Executions','Passed','Failed','Skipped'].forEach(v=>text(head,'th',v));table.appendChild(head);
+for(const c of job.result.checks){const row=document.createElement('tr'),n=c.counts||{};[c.code,c.status,n.uniqueCases??'not recorded',n.executions??n.reportedTests??'not recorded',n.passed??'—',n.failed??'—',n.skipped??'—'].forEach(v=>text(row,'td',String(v)));table.appendChild(row);}wrap.appendChild(table);card.appendChild(wrap);if(job.result.connections?.length)text(card,'p','Cross-agent handoff: not implemented. Both suites were tested independently.');text(card,'small','Node TAP totals include legacy file tests. Browser executions are separate from unique source cases.');}
+if(job.resultError)text(card,'p','Result is unavailable or did not pass the result-contract checks.');el('jobs').appendChild(card);}}
+function dashboard(){if(polling||!el('developer-tests').open||(documentRun&&documentRun.state!=='COMPLETE'))return;polling=true;google.script.run.withSuccessHandler(data=>{polling=false;bridgeReady=data.ready;el('worker').textContent=data.suspended?'Fixture dispatcher suspended while the document run is unfinished.':!data.ready?'Bridge setup or authorization required.':data.workerOnline?'DEV worker online. Tests can run.':'DEV worker offline. Requests remain queued until it starts.';buttons();renderJobs(data.jobs);el('refresh').disabled=false;}).withFailureHandler(fail).mosGetTestDashboard();}
+function refresh(){el('refresh').disabled=true;google.script.run.withSuccessHandler(data=>{el('readiness').textContent=data.configuration.ready?'Development resources ready.':'Development resource checks need attention.';list('checks',data.configuration.checks,c=>(c.ok?'PASS: ':'CHECK: ')+c.code);list('workflows',data.workflows,w=>w.title+' — '+(w.mode==='worker'?'test-worker queue':w.enabled?'offline demonstration':'not enabled for live execution'));dashboard();}).withFailureHandler(fail).mosGetSetupStatus();}
+ids.forEach(id=>el(id).addEventListener('click',()=>{const mode=el('mode').value,key=id+':'+mode;pending[key] ||= crypto.randomUUID();submitting.add(id);buttons();el('message').textContent='Saving test request…';google.script.run.withSuccessHandler(data=>{submitting.delete(id);buttons();if(data.ok){delete pending[key];el('message').textContent='Test request saved. Progress will update below.';}else el('message').textContent='Request was not accepted: '+data.code;dashboard();}).withFailureHandler(()=>{submitting.delete(id);fail();}).mosQueueTest(id,mode,pending[key]);}));
+el('refresh').addEventListener('click',refresh);el('demo').addEventListener('click',()=>{el('demo').disabled=true;google.script.run.withSuccessHandler(result=>{el('result').textContent=JSON.stringify(result,null,2);el('demo').disabled=false;}).withFailureHandler(fail).mosRunWorkflow('offline.demo');});
+el('developer-tests').addEventListener('toggle',()=>{if(el('developer-tests').open)refresh();});
+setInterval(()=>{if(!document.hidden)dashboard();},15000);
+// Independent Apps Script document controller; the Node fixture worker is not involved.
+let documentRun=null, documentBusy=false, documentAuto=false, documentChecking=false;
+function documentRender(data){
+  const run=data.run;documentRun=run||null;
+  if(run&&run.state!=='COMPLETE'){bridgeReady=false;buttons();el('worker').textContent='Fixture dispatcher suspended while the document run is unfinished.';}
+  el('document-start').disabled=!data.ready||!!run;
+  el('document-pause').disabled=!run||run.state!=='RUNNING';
+  el('document-resume').disabled=!run||run.state==='COMPLETE'||run.busy||documentBusy;
+  if(!data.ready){el('document-status').textContent='Setup needed: '+data.code+'. Run mosConfigureDocumentTest in the DEV editor and add the API key in Script Properties.';return;}
+  if(!run){el('document-status').textContent='Ready for one document. No dollar cap. Click Start to authorize paid extraction and research.';return;}
+  el('document-status').textContent=run.documentName+' · '+run.state+' · '+run.phase+' · '+run.contactsImported+' contacts imported · '+run.contactsResearched+' / '+run.eligibleContacts+' eligible contacts researched · '+run.excludedContacts+' policy/identity exclusions · '+run.candidates+' candidates awaiting review'+(run.code?' · '+run.code:'');
+  const p=el('document-progress');p.max=run.phase==='EXTRACTION'?(run.sectionsTotal||1):(run.eligibleContacts||1);p.value=run.phase==='EXTRACTION'?(run.sectionsDone||0):run.contactsResearched;
+  const u=run.usage;el('document-usage').textContent=JSON.stringify({requests:u.requests,inputTokens:u.inputTokens,outputTokens:u.outputTokens,reasoningTokens:u.reasoningTokens,webSearchCalls:u.webSearchCalls,unknownUsageRequests:u.unknownUsageRequests,estimatedUSD:u.estimatedUsd===null?'Unavailable — configure rates; reconcile unknown usage with provider billing':u.estimatedUsd,costStatus:u.costStatus,imported:run.imported,archived:run.archived,platformJobs:run.platformJobs,contactsSpreadsheet:run.contactsUrl,extractionSpreadsheet:run.extractionUrl},null,2);
+  if(run.state!=='RUNNING')documentAuto=false;
+}
+function documentFail(){documentBusy=false;documentChecking=false;documentAuto=false;el('document-status').textContent='Connection interrupted. The current batch may still be running. Refresh status; Resume becomes available after its lease ends. Do not start another document.';}
+function documentStep(){if(!documentAuto||documentBusy||!documentRun||documentRun.state!=='RUNNING')return;documentBusy=true;
+  google.script.run.withSuccessHandler(data=>{documentBusy=false;documentRender(data);if(documentAuto)setTimeout(documentStep,3000);}).withFailureHandler(documentFail).mosAdvanceDocumentTest(documentRun.runId);
+}
+function documentStatus(){if(documentChecking||document.hidden)return;documentChecking=true;google.script.run.withSuccessHandler(data=>{documentChecking=false;documentRender(data);}).withFailureHandler(documentFail).mosGetDocumentStatus();}
+el('document-start').addEventListener('click',()=>{if(!confirm('Run paid extraction and research for the single PDF in DEV Input with NO dollar spending cap?'))return;el('document-start').disabled=true;google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosStartDocumentTest();});
+el('document-pause').addEventListener('click',()=>{documentAuto=false;google.script.run.withSuccessHandler(documentRender).withFailureHandler(documentFail).mosControlDocumentTest('pause');});
+el('document-resume').addEventListener('click',()=>{google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosControlDocumentTest('resume');});
+documentStatus();setInterval(documentStatus,15000);
+</script></body></html>

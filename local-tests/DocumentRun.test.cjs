@@ -1,0 +1,94 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {setup,BASE_HEADERS}=require('./support/marketingFixture.cjs');
+function fixture(){
+ const t=setup(['DJIdentityResolver.js','DJIdentityReview.js','DJEngagementLinker.js','DJFollowUpQueue.js','apiInventory.js','ImportIntegration.js','MarketingAgent.js','DJEnrichment.js','DJEnrichmentOpenAIProvider.js','DJEnrichmentLive.js','test-console/Config.js','test-console/DocumentRun.js']);
+ const c=t.context,p=t.properties,realContext=c.mosDocumentContext_;let folder='INPUT',bytes='pdf',paid=0;const batches=[];
+ const legacy={run:c.runDJEnrichmentLive,read:c.djEnrichmentReadTargets,identity:c.djEnrichmentIdentity},errors=[];
+ c.console.error=e=>errors.push(String(e));
+ const iterator=items=>{let i=0;return{hasNext:()=>i<items.length,next:()=>items[i++]};};
+ const pdf={getId:()=> 'PDF_ID',getName:()=> 'real.pdf',getMimeType:()=> 'application/pdf',isTrashed:()=>false,
+  getBlob:()=>({getBytes:()=>Buffer.from(bytes)}),getParents:()=>iterator([{getId:()=>folder}])};
+ const input={getFiles:()=>iterator(folder==='INPUT'?[pdf]:[])};
+ const store={getProperty:k=>p[k]??null,setProperty:(k,v)=>p[k]=v,deleteProperty:k=>delete p[k],getProperties:()=>({...p}),setProperties:v=>Object.assign(p,v)};
+ c.PropertiesService.getScriptProperties=()=>store;
+ c.Utilities.newBlob=s=>({getBytes:()=>Buffer.from(s),getDataAsString:()=>s});
+ c.DriveApp={getFileById:()=>pdf};
+ const ctx={p,input,output:{},db:t.books.DATABASE,source:t.books.SOURCE};
+ c.mosDocumentContext_=()=>ctx;
+ c.runMarketingAgent=()=>{paid++;for(let i=1;i<=11;i++)t.master.appendRow(BASE_HEADERS.map(h=>({'Contact ID':'CT-'+i,'Name / DJ Alias':'DJ Name '+i})[h]||''));p.MA_REPORT_PDF_ID=JSON.stringify({state:'IMPORTED'});folder='OUTPUT';};
+ c.runDJEnrichmentLive=()=>{const ids=p.MA06_CONTACT_IDS.split(',');batches.push(ids);const sh=ctx.db.getSheetByName('DJ_Enrichment_Jobs')||ctx.db.insertSheet('DJ_Enrichment_Jobs');if(!sh.getLastRow())sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status','Attempt Count']);for(const id of ids)for(const platform of ['INSTAGRAM','WEBSITE'])sh.appendRow([id+'-'+platform,id,'',platform,'openai','PENDING_REVIEW',1]);};
+ c.djEnrichmentReadTargets=()=>t.master.rows.slice(1).map(r=>({contactId:r[0],name:r[1]}));
+ c.djEnrichmentIdentity=t=>({usable:!!t.name});
+ p.MA06_PLATFORMS='INSTAGRAM,WEBSITE';p.OPENAI_REASONING_EFFORT='low';p.OPENAI_RESEARCH_REASONING_EFFORT='medium';p.MA06_MAX_CONTACTS_PER_RUN='5';
+ return {...t,c,p,ctx,pdf,batches,realContext,legacy,errors,paid:()=>paid,archive:()=>folder='OUTPUT',changePdf:()=>bytes='changed'};
+}
+function start(t){const s=t.c.mosStartDocumentTest();assert.equal(s.ready,true,JSON.stringify(s));return s.run.runId;}
+function importReport(t){const id=start(t);const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.phase,'RESEARCH',JSON.stringify(s));return id;}
+test('read-only status does not start extraction or create run state',()=>{const t=fixture();const s=t.c.mosGetDocumentStatus();assert.equal(s.run,null);assert.equal(t.paid(),0);assert.equal(t.p.MOS_DOCUMENT_RUN,undefined);});
+test('start is idempotent and does not perform paid work',()=>{const t=fixture();const id=start(t);assert.equal(start(t),id);assert.equal(t.paid(),0);});
+test('full document progresses through 5, 5, 1 contacts without resetting data or auto-approval',()=>{const t=fixture(),id=importReport(t);for(let i=0;i<3;i++)t.c.mosAdvanceDocumentTest(id);const s=t.c.mosGetDocumentStatus();assert.deepEqual(t.batches.map(b=>b.length),[5,5,1]);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);assert.equal(s.run.platformJobs,22);assert.equal(s.run.imported,true);assert.equal(s.run.archived,true);assert.equal(t.paid(),1);assert.equal(t.master.getLastRow(),12);t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,3);});
+test('database containing imported data cannot start a new document',()=>{const t=fixture();t.master.appendRow(['CT-existing']);const s=t.c.mosStartDocumentTest();assert.equal(s.code,'FRESH_DEV_DATABASE_REQUIRED');assert.equal(t.paid(),0);});
+test('stale cohort is rejected without replacing contact IDs',()=>{const t=fixture();t.p.MA06_CONTACT_IDS='CT-old';assert.equal(t.c.mosStartDocumentTest().code,'STALE_COHORT_OR_LEASE');assert.equal(t.p.MA06_CONTACT_IDS,'CT-old');});
+test('pause prevents subsequent batches; resume continues the same run',()=>{const t=fixture(),id=importReport(t);t.c.mosControlDocumentTest('pause');t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,0);assert.equal(t.c.mosControlDocumentTest('resume').run.runId,id);t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,1);});
+test('lock timeout is recoverable and resume preserves the import, cohort and existing jobs',()=>{
+ const t=fixture(),id=importReport(t),before=JSON.stringify(t.master.rows);
+ const run=t.c.runDJEnrichmentLive;t.c.runDJEnrichmentLive=()=>{throw Error('Lock timeout: another process was holding the lock for too long.');};
+ const paused=t.c.mosAdvanceDocumentTest(id);
+ assert.equal(paused.run.code,'LOCK_BUSY_RETRYABLE');assert.equal(paused.run.state,'PAUSED');
+ assert.equal(paused.run.usage.requests,0);assert.equal(t.paid(),1);
+ t.c.runDJEnrichmentLive=run;t.c.mosControlDocumentTest('resume');t.c.mosAdvanceDocumentTest(id);
+ assert.equal(t.c.mosGetDocumentStatus().run.contactsResearched,5);
+ assert.equal(JSON.stringify(t.master.rows),before);assert.equal(t.paid(),1);
+});
+test('changed source PDF is rejected before extraction',()=>{const t=fixture(),id=start(t);t.changePdf();const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.code,'DOCUMENT_CONTENT_CHANGED');assert.equal(t.paid(),0);});
+test('second input document prevents all processing',()=>{const t=fixture();t.ctx.input.getFiles=()=>{let i=0;return{hasNext:()=>i<2,next:()=>{i++;return t.pdf}}};assert.equal(t.c.mosStartDocumentTest().code,'INPUT_REQUIRES_ONLY_SELECTED_PDF');});
+test('changed imported IDs block research without altering data',()=>{const t=fixture(),id=importReport(t);t.master.rows[1][0]='CT-replaced';const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.code,'IMPORTED_COHORT_CHANGED');assert.equal(t.batches.length,0);});
+test('out-of-cohort queued jobs are rejected',()=>{const t=fixture(),id=importReport(t);const sh=t.ctx.db.insertSheet('DJ_Enrichment_Jobs');sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status','Attempt Count']);sh.appendRow(['bad','CT-outside','','INSTAGRAM','openai','QUEUED',0]);assert.equal(t.c.mosAdvanceDocumentTest(id).code,'OUT_OF_COHORT_JOB');assert.equal(t.batches.length,0);});
+test('interrupted execution pauses rather than blindly retrying',()=>{const t=fixture(),id=start(t);const s=JSON.parse(t.p.MOS_DOCUMENT_RUN);s.lease={id:'old',expiresAt:t.clock.now-1};t.p.MOS_DOCUMENT_RUN=JSON.stringify(s);const result=t.c.mosAdvanceDocumentTest(id);assert.equal(result.run.state,'PAUSED');assert.equal(result.run.code,'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');assert.equal(t.paid(),0);});
+test('existing active lease prevents overlap and resume',()=>{const t=fixture(),id=start(t);const s=JSON.parse(t.p.MOS_DOCUMENT_RUN);s.lease={id:'active',expiresAt:t.clock.now+60000};t.p.MOS_DOCUMENT_RUN=JSON.stringify(s);t.c.mosAdvanceDocumentTest(id);assert.equal(t.c.mosControlDocumentTest('resume').code,'CURRENT_BATCH_STILL_RUNNING');assert.equal(t.paid(),0);});
+test('stalled research pauses after bounded attempts',()=>{const t=fixture(),id=importReport(t);t.c.runDJEnrichmentLive=()=>{};for(let i=0;i<5;i++)t.c.mosAdvanceDocumentTest(id);assert.equal(t.c.mosGetDocumentStatus().run.code,'NO_PROGRESS_REVIEW_REQUIRED');});
+test('receipt records tokens before returning and missing prices never display zero cost',()=>{const t=fixture(),id=start(t);t.c.runMarketingAgent=()=>{const r=t.c.mosDocumentBeforeRequest_('extraction','model');t.c.mosDocumentRecordRequest_(r,{input_tokens:1000,output_tokens:200,output_tokens_details:{reasoning_tokens:100}},0);};const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.usage.inputTokens,1000);assert.equal(s.run.usage.outputTokens,200);assert.equal(s.run.usage.estimatedUsd,null);assert.equal(s.run.usage.unknownUsageRequests,0);});
+test('unknown usage remains visible and excludes a complete dollar estimate',()=>{const t=fixture(),id=start(t);t.c.runMarketingAgent=()=>{t.c.mosDocumentBeforeRequest_('extraction','model');throw Error('Bearer private-credential');};const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'PAUSED');assert.equal(s.run.usage.unknownUsageRequests,1);assert.equal(s.run.usage.estimatedUsd,null);assert.ok(!JSON.stringify(s).includes('private-credential'));});
+test('prices are snapshotted per request and reasoning is not double counted',()=>{const t=fixture(),id=start(t);t.p.OPENAI_INPUT_USD_PER_1M_TOKENS='1';t.p.OPENAI_OUTPUT_USD_PER_1M_TOKENS='5';t.c.runMarketingAgent=()=>{const r=t.c.mosDocumentBeforeRequest_('extraction','model');t.c.mosDocumentRecordRequest_(r,{input_tokens:1000,output_tokens:200,output_tokens_details:{reasoning_tokens:100}},0);};const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.usage.estimatedUsd,.002);t.p.OPENAI_OUTPUT_USD_PER_1M_TOKENS='100';assert.equal(t.c.mosGetDocumentStatus().run.usage.estimatedUsd,.002);});
+test('paid calls outside the controller fail closed',()=>{const t=fixture();assert.throws(()=>t.c.mosDocumentBeforeRequest_('extraction','model'),/DOCUMENT_CONTROLLER_REQUIRED/);});
+test('default configuration does not authorize any document experiment',()=>{const t=fixture();assert.equal(t.p.MOS_DOCUMENT_TEST_ENABLED,undefined);});
+test('controller invokes the actual enrichment engine with an offline provider',()=>{
+ const t=fixture(),id=importReport(t);
+ t.c.runDJEnrichmentLive=t.legacy.run;t.c.djEnrichmentReadTargets=t.legacy.read;t.c.djEnrichmentIdentity=t.legacy.identity;
+ t.c.djEnrichmentCreateOpenAIProvider=()=>({providerId:'offline',authorized:true,authorizedHosts:['example.test'],supportedPlatforms:['INSTAGRAM','WEBSITE'],capabilities:{searchPublicProfiles:true,retrievePublicProfiles:false,normalizeUserSuppliedUrls:false},usage:{},diagnostics:[],search:()=>({candidates:[]})});
+ const result=t.c.mosAdvanceDocumentTest(id);
+ assert.notEqual(result.run?.state,'PAUSED',JSON.stringify({result,errors:t.errors}));
+ assert.equal(result.run.platformJobs,10);
+ assert.equal(result.run.contactsResearched,5);
+});
+test('actual OpenAI adapter and document accounting work together with mocked responses',()=>{
+ const t=fixture(),id=importReport(t);let requests=0;
+ t.c.runDJEnrichmentLive=t.legacy.run;t.c.djEnrichmentReadTargets=t.legacy.read;t.c.djEnrichmentIdentity=t.legacy.identity;
+ t.p.OPENAI_API_KEY='fixture-private';
+ t.c.UrlFetchApp={fetch:()=>{requests++;return{getResponseCode:()=>200,getContentText:()=>JSON.stringify({status:'completed',usage:{input_tokens:100,output_tokens:20},output:[{type:'web_search_call',status:'completed',action:{type:'search',query:'fixture DJ',sources:[]}},{type:'message',content:[{type:'output_text',annotations:[],text:JSON.stringify({identity_pages:[],candidates:[]})}]}]})};}};
+ const result=t.c.mosAdvanceDocumentTest(id);
+ assert.notEqual(result.run?.state,'PAUSED',JSON.stringify({result,errors:t.errors}));
+ assert.equal(result.run.contactsResearched,5,JSON.stringify(result));
+ assert.equal(result.run.usage.requests,5);assert.equal(requests,5);
+ assert.equal(result.run.usage.unknownUsageRequests,0);
+});
+function realPolicy(t){
+ const {c,p}=t;c.ScriptApp={getScriptId:()=> 'APPROVED_DEV_SCRIPT'};
+ p.MOS_SHARED_PROJECT_FOLDER_ID='DEV_PARENT';p.MARKETING_EXTRACTION_PROVIDER='openai';p.OPENAI_API_KEY='private-key';
+ const approval={scriptId:'APPROVED_DEV_SCRIPT',parentId:'DEV_PARENT',budgetMode:'UNCAPPED_ONE_DOCUMENT'};
+ for(const k of ['PARSER_INPUT_FOLDER','PARSER_OUTPUT_FOLDER','SPREADSHEET_DATA_EXTRACTION','CONTACT_DATABASE_SPREADSHEET_ID'])approval[k]=p[k];
+ p.MOS_DOCUMENT_TEST_ENABLED='true';p.MOS_DOCUMENT_TEST_APPROVAL=JSON.stringify(approval);
+ c.mosPolicy_=()=>({ok:true,properties:p});
+ const iter=values=>{let i=0;return{hasNext:()=>i<values.length,next:()=>values[i++]};};
+ const folder={isTrashed:()=>false,getName:()=> 'MOS DEV folder',getParents:()=>iter([{getId:()=> 'DEV_PARENT'}])};
+ c.DriveApp.getFolderById=()=>folder;c.DriveApp.getFileById=()=>({...folder,getMimeType:()=> 'application/vnd.google-apps.spreadsheet'});
+ return approval;
+}
+test('real policy permits only the bound DEV resources and explicit uncapped one-document approval',()=>{const t=fixture();realPolicy(t);assert.equal(t.realContext().db,t.ctx.db);});
+test('wrong script in document approval rejects before opening resources',()=>{const t=fixture(),a=realPolicy(t);a.scriptId='OTHER_PROJECT';t.p.MOS_DOCUMENT_TEST_APPROVAL=JSON.stringify(a);t.c.DriveApp.getFolderById=()=>{throw Error('unexpected resource read')};assert.throws(()=>t.realContext(),/DOCUMENT_APPROVAL_REQUIRED/);});
+test('document approval cannot rebind contact database',()=>{const t=fixture(),a=realPolicy(t);a.CONTACT_DATABASE_SPREADSHEET_ID='OTHER_DATABASE';t.p.MOS_DOCUMENT_TEST_APPROVAL=JSON.stringify(a);assert.throws(()=>t.realContext(),/DOCUMENT_APPROVAL_REQUIRED/);});
+test('missing API key is reported without exposing configured secrets',()=>{const t=fixture();realPolicy(t);t.p.OPENAI_API_KEY='';assert.throws(()=>t.realContext(),/OPENAI_API_KEY_REQUIRED/);});
+test('wrong effort or oversized contact batch fails closed',()=>{for(const [k,v]of [['MA06_MAX_CONTACTS_PER_RUN','6'],['OPENAI_REASONING_EFFORT','medium'],['OPENAI_RESEARCH_REASONING_EFFORT','low']]){const t=fixture();realPolicy(t);t.p[k]=v;assert.throws(()=>t.realContext(),/DOCUMENT_SETTINGS_MISMATCH/);}});
+test('unapproved folder parent fails despite a DEV name',()=>{const t=fixture();realPolicy(t);t.c.DriveApp.getFolderById=()=>({isTrashed:()=>false,getName:()=> 'MOS DEV folder',getParents:()=>({hasNext:()=>false})});assert.throws(()=>t.realContext(),/DEV_FOLDER_INVALID/);});
+test('document policy never permits general production/live flags to bypass the base policy',()=>{const t=fixture();realPolicy(t);t.c.mosPolicy_=()=>({ok:false,properties:t.p});assert.throws(()=>t.realContext(),/DEV_BINDINGS_REQUIRED/);});
+test('receipts preserve search cost and include no API keys',()=>{const t=fixture(),id=importReport(t);Object.assign(t.p,{OPENAI_INPUT_USD_PER_1M_TOKENS:'1',OPENAI_OUTPUT_USD_PER_1M_TOKENS:'5',OPENAI_WEB_SEARCH_USD_PER_1K_CALLS:'10',OPENAI_API_KEY:'private-api-key'});t.c.runDJEnrichmentLive=()=>{const r=t.c.mosDocumentBeforeRequest_('research','model');t.c.mosDocumentRecordRequest_(r,{input_tokens:1000,output_tokens:200},2);};const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.usage.estimatedUsd,.022);assert.equal(s.run.usage.webSearchCalls,2);assert.ok(!JSON.stringify(t.ctx.db.getSheetByName('MOS_Document_Usage').rows).includes('private-api-key'));});

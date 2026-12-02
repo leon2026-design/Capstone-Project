@@ -142,6 +142,8 @@ function marketingOpenAIRequestSection_(payload, range, provider) {
   API_CALL_INVENTORY["OpenAI"] = (API_CALL_INVENTORY["OpenAI"] || 0) + 1;
   const started = Date.now();
   let response;
+  const consoleRequest = typeof mosDocumentBeforeRequest_ === 'function'
+    ? mosDocumentBeforeRequest_('extraction', provider.model) : null;
   try {
     response = UrlFetchApp.fetch(MARKETING_OPENAI_URL, {
       method: "post",
@@ -152,6 +154,7 @@ function marketingOpenAIRequestSection_(payload, range, provider) {
       payload: JSON.stringify(request)
     });
   } catch (error) {
+    if (consoleRequest) mosDocumentRecordRequest_(consoleRequest, null, 0);
     marketingRecordExtractionUsage_("OpenAI", provider.model, Date.now() - started, null);
     throw marketingOpenAIError_("OpenAI request failed for " + pages + ": " + (error && error.message || error), false);
   }
@@ -163,6 +166,7 @@ function marketingOpenAIRequestSection_(payload, range, provider) {
     input: body.usage.input_tokens, output: body.usage.output_tokens,
     reasoning: (body.usage.output_tokens_details || {}).reasoning_tokens
   } : null;
+  if (consoleRequest) mosDocumentRecordRequest_(consoleRequest, body && body.usage, 0);
   const totals = marketingRecordExtractionUsage_("OpenAI", provider.model, elapsed, usage);
   console.log("OpenAI " + provider.model + " " + pages + ": HTTP " + code + " in " +
     Math.round(elapsed / 100) / 10 + " s" + (usage ? "; tokens in=" + usage.input + " out=" + usage.output +

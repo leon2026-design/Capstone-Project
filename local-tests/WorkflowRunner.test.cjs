@@ -22,7 +22,11 @@ test('integrated schedules both suites without inventing a handoff or a rights s
 });
 test('child environment excludes credentials and injected Node options', () => {
   assert.deepEqual(safeEnv({ PATH: 'bin', OPENAI_API_KEY: 'secret', GOOGLE_APPLICATION_CREDENTIALS: 'private',
-    SOME_TOKEN: 'token', NODE_OPTIONS: '--require bad.js', API_PASSWORD: 'password' }), { PATH: 'bin' });
+    SOME_TOKEN: 'token', NODE_OPTIONS: '--require bad.js', NODE_TEST_CONTEXT: 'child-v8', API_PASSWORD: 'password' }), { PATH: 'bin' });
+});
+test('an empty or recursively skipped Node invocation cannot be reported as passing', () => {
+  assert.throws(()=>counts('node','node:test run() is being called recursively; skipping running files'));
+  assert.throws(()=>counts('node','# tests 0\n# pass 0\n# fail 0'));
 });
 test('counts distinguish unique source cases from cross-browser executions', () => {
   const output = JSON.stringify({ stats: { expected: 3, unexpected: 0, skipped: 0, flaky: 0 },

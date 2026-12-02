@@ -33,7 +33,7 @@ function options(args) {
 
 function safeEnv(env) {
   return Object.fromEntries(Object.entries(env).filter(([key]) =>
-    !/key|token|secret|password|credential|^NODE_OPTIONS$|^OPENAI|^GEMINI|^GOOGLE_APPLICATION|^PLAYWRIGHT_HTML_OPEN$/i.test(key)));
+    !/key|token|secret|password|credential|^NODE_OPTIONS$|^NODE_TEST_|^OPENAI|^GEMINI|^GOOGLE_APPLICATION|^PLAYWRIGHT_HTML_OPEN$/i.test(key)));
 }
 
 function plan(o) {
@@ -64,6 +64,7 @@ function plan(o) {
 function counts(kind, output) {
   if (kind === 'node') {
     const number = name => Number(output.match(new RegExp('^# ' + name + ' (\\d+)', 'm'))?.[1] || 0);
+    if (!number('tests')) throw Error('NO_TEST_EXECUTIONS_RECORDED');
     return { reportedTests: number('tests'), passed: number('pass'), failed: number('fail'), skipped: number('skipped'),
       basis: 'Node TAP; legacy assertion scripts are counted as file tests, not individual assertions.' };
   }
