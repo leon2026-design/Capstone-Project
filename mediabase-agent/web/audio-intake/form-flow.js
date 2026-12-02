@@ -1,0 +1,365 @@
+'use strict';
+(function () {
+  const declarations = [
+    ['generativeAiAudioDeclaration', 'Does this recording contain generative AI audio?'],
+    ['independentLabelDeclaration', 'Is this an independent label release?'],
+    ['christmasHanukkahDeclaration', 'Is this a Christmas / Hanukkah recording?'],
+    ['canadianContentDeclaration', 'Does this meet Canadian content requirements?']
+  ];
+  const labels = [
+    ['submitterName', 'Submitter name', true], ['email', 'Submitter email', true],
+    ['company', 'Company'], ['phone', 'Phone'], ['reviewerName', 'Reviewed by', true],
+    ['artist', 'Exact artist', true], ['featuredArtist', 'Featured artist'],
+    ['title', 'Exact title', true], ['version', 'Version / mix'], ['isrc', 'ISRC'],
+    ['label', 'Label'], ['officialReleaseDate', 'Official release date (mm/dd/yyyy)', true],
+    ['albumTitle', 'Album title'], ['albumUPC', 'Album UPC'],
+    ['albumReleaseDate', 'Album release date (mm/dd/yyyy)'], ['artistWebsite', 'Artist website'],
+    ['comments', 'Comments'], ['hideUntil', 'Hide until']
+  ];
+
+  let config, files = new Map(), active = null, prepared = null;
+  let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
+  const get = name => form.elements.namedItem(name);
+
+  function add(parent, tag, text) {
+    const node = document.createElement(tag);
+    if (text !== undefined) node.textContent = text;
+    parent.append(node);
+    return node;
+  }
+
+  function resetPreview() {
+    prepared = null;
+    if (frame) {
+      frame.hidden = true;
+      frame.src = 'about:blank';
+    }
+    const heading = document.getElementById('prepared-heading');
+    if (heading) heading.hidden = true;
+  }
+
+  function selectionChanged(next) {
+    files = new Map(next.map(item => [item.relativePath, item.file]));
+    active = null;
+    resetPreview();
+    if (panel) panel.hidden = true;
+  }
+
+  function refreshControls() {
+    if (!config) return;
+    const busy = config.isBusy();
+
+    for (const button of document.querySelectorAll('[data-review-audio]')) {
+      button.disabled = busy;
+    }
+    if (!form) return;
+
+    for (const input of form.elements) input.disabled = busy;
+
+    const absent = !get('isrc').value.trim();
+    missingIsrc.hidden = !absent;
+    get('confirmMissingIsrc').required = absent;
+    if (!absent) get('confirmMissingIsrc').checked = false;
+    prepare.disabled = busy || active?.result?.status !== 'PASSED';
+  }
+
+  function resultsChanged(rows) {
+    if (!config) return;
+    const tableRows = document.querySelectorAll('#rows > tr');
+    rows.forEach((row, index) => {
+      const cell = add(tableRows[index], 'td');
+      const button = add(cell, 'button',
+        row.result?.status === 'PASSED' ? 'Review & fill form' : 'Review issues');
+      button.type = 'button';
+      button.dataset.reviewAudio = row.relativePath;
+      button.addEventListener('click', () => openReview(row));
+    });
+    refreshControls();
+  }
+
+  function checkbox(parent, name, text) {
+    const label = add(parent, 'label');
+    const input = add(label, 'input');
+    input.type = 'checkbox';
+    input.name = name;
+    input.required = true;
+    label.append(document.createTextNode(' ' + text));
+    return label;
+  }
+
+  function openReview(row) {
+    if (config.isBusy()) return;
+    active = row;
+    resetPreview();
+    panel.replaceChildren();
+    panel.hidden = false;
+
+    const m = row.result?.metadata || {};
+    const heading = add(panel, 'h2', '2. Review this recording');
+    heading.id = 'form-workflow-title';
+    add(panel, 'p', row.relativePath).className = 'selected-file-name';
+    add(panel, 'p',
+      'Values read from tags are starting points, not confirmed facts. Review the exact recording and version. This step fills a local mock form only.');
+
+    form = add(panel, 'form');
+    form.id = 'audio-review';
+    form.addEventListener('submit', event => event.preventDefault());
+    const inputs = add(form, 'div');
+    inputs.className = 'review-fields';
+
+    const initial = {
+      ...common,
+      artist: m.artist || '',
+      title: m.title || '',
+      version: m.embeddedVersion || m.titleVersionHint || '',
+      isrc: m.isrc || '',
+      albumTitle: m.album || '',
+      officialReleaseDate: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '')
+        ? m.date.slice(5, 7) + '/' + m.date.slice(8, 10) + '/' + m.date.slice(0, 4)
+        : ''
+    };
+
+    for (const [name, text, required] of labels) {
+      const label = add(inputs, 'label', text + (required ? ' *' : ''));
+      const input = add(label, name === 'comments' ? 'textarea' : 'input');
+      input.name = name;
+      input.maxLength = 1500;
+      input.required = Boolean(required);
+      if (name === 'email') input.type = 'email';
+      input.value = initial[name] || '';
+
+      if (['artist', 'title', 'version', 'isrc', 'albumTitle', 'officialReleaseDate'].includes(name)) {
+        add(label, 'small', input.value
+          ? name === 'version' && !m.embeddedVersion
+            ? 'Title hint — confirm this mix.'
+            : 'Read from embedded metadata — needs review.'
+          : 'Not available from tags — enter a reviewed value if known.');
+      }
+    }
+
+    const choices = add(form, 'fieldset');
+    add(choices, 'legend', 'Recording declarations — choose explicitly');
+
+    for (const [name, text] of declarations) {
+      const label = add(choices, 'label', text);
+      const select = add(label, 'select');
+      select.name = name;
+      select.required = true;
+      for (const [value, text] of [['', 'Choose…'], ['yes', 'Yes'], ['no', 'No']]) {
+        const option = add(select, 'option', text);
+        option.value = value;
+      }
+    }
+
+    approvals = add(form, 'fieldset');
+    add(approvals, 'legend', 'Confirm for local form preparation');
+    missingIsrc = checkbox(approvals, 'confirmMissingIsrc',
+      'I reviewed this recording and confirm its ISRC is unavailable.');
+    checkbox(approvals, 'confirmMetadata',
+      'I reviewed the metadata and declarations shown above for this recording.');
+    checkbox(approvals, 'confirmAudio',
+      'I confirm this exact audio file is the intended recording and version, and I reviewed any reported filename/tag differences.');
+
+    prepare = add(form, 'button', 'Fill local mock form');
+    prepare.type = 'button';
+    prepare.id = 'prepare-form';
+    prepare.addEventListener('click', prepareForm);
+
+    message = add(panel, 'p');
+    message.id = 'form-workflow-status';
+    message.setAttribute('role', 'status');
+    if (row.result?.status !== 'PASSED') {
+      message.textContent = 'Audio preparation is blocked: ' +
+        (row.result?.reason || row.result?.status) +
+        '. Resolve the reported compatibility issue and inspect again before attaching this file.';
+    }
+
+    const previewHeading = add(panel, 'h2',
+      '3. Automatically filled local form — submission disabled');
+    previewHeading.id = 'prepared-heading';
+    previewHeading.hidden = true;
+
+    frame = add(panel, 'iframe');
+    frame.id = 'prepared-form';
+    frame.title = 'Prepared local Mediabase form';
+    frame.setAttribute('sandbox', 'allow-same-origin');
+    frame.hidden = true;
+
+    form.addEventListener('input', event => {
+      resetPreview();
+      if (!['confirmMetadata', 'confirmAudio', 'confirmMissingIsrc'].includes(event.target.name)) {
+        get('confirmMetadata').checked = false;
+        get('confirmAudio').checked = false;
+      }
+      for (const name of ['submitterName', 'email', 'company', 'phone', 'reviewerName']) {
+        common[name] = get(name).value;
+      }
+      refreshControls();
+    });
+
+    refreshControls();
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  async function hash(file) {
+    const bytes = await file.arrayBuffer();
+    return Array.from(
+      new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
+      b => b.toString(16).padStart(2, '0')
+    ).join('');
+  }
+
+  async function readActualForm(doc) {
+    const form = doc.getElementById('mediabase-form');
+    const text = {}, radios = {}, fileInputs = [];
+
+    for (const input of form.elements) {
+      if (input.tagName === 'INPUT' && input.type === 'radio') {
+        if (!(input.name in radios)) radios[input.name] = null;
+        if (input.checked) radios[input.name] = input.value;
+      } else if (input.tagName === 'INPUT' && input.type === 'file') {
+        const files = [];
+        for (const file of input.files) {
+          files.push({
+            name: file.name, size: file.size,
+            type: file.type, sha256: await hash(file)
+          });
+        }
+        fileInputs.push({ name: input.name, multiple: input.multiple, files });
+      } else if (['INPUT', 'TEXTAREA'].includes(input.tagName) && input.name) {
+        text[input.name] = input.value;
+      }
+    }
+
+    return {
+      text, radios, fileInputs,
+      submitClickCount: doc.getElementById('submit').dataset.clickCount,
+      formSubmitCount: form.dataset.submitCount
+    };
+  }
+
+  async function prepareForm() {
+    if (config.isBusy() || active?.result?.status !== 'PASSED' ||
+        !form.reportValidity()) return;
+
+    const file = files.get(active.relativePath);
+    if (!file) {
+      message.textContent = 'Select and inspect this file again before preparing.';
+      return;
+    }
+
+    const fields = {};
+    for (const [name] of labels) {
+      if (name !== 'reviewerName') fields[name] = get(name).value.trim();
+    }
+    for (const [name] of declarations) fields[name] = get(name).value;
+
+    const review = {
+      fields,
+      reviewerName: get('reviewerName').value.trim(),
+      confirmMetadata: get('confirmMetadata').checked,
+      confirmAudio: get('confirmAudio').checked,
+      confirmMissingIsrc: get('confirmMissingIsrc').checked
+    };
+
+    resetPreview();
+    config.setBusy(true);
+    message.textContent = 'Rechecking the selected audio and preparing the local form…';
+
+    try {
+      if (await hash(file) !== active.selectedBytesSha256) {
+        throw Error('The selected audio changed. Inspect it again.');
+      }
+
+      const encoded = encodeURIComponent(JSON.stringify(review));
+      if (encoded.length > 32768) {
+        throw Error('Review text is too large. Shorten comments before preparing.');
+      }
+
+      const response = await fetch('/api/prepare-form', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Intake-Token': config.token,
+          'X-Audio-Selection': encodeURIComponent(JSON.stringify({
+            relativePath: active.relativePath,
+            size: file.size,
+            sha256: active.selectedBytesSha256
+          })),
+          'X-Audio-Review': encoded
+        },
+        body: file
+      });
+
+      const result = await response.json();
+      if (!response.ok || result.status !== 'FORM_PREVIEW_PREPARED') {
+        throw Error('Preparation blocked: ' +
+          (result.reason || result.error || 'LOCAL_PREPARATION_FAILED') +
+          (result.field ? ' (' + result.field + ')' : ''));
+      }
+
+      await new Promise((done, fail) => {
+        const timer = setTimeout(() => fail(Error('Local form could not load.')), 15000);
+        frame.onload = () => { clearTimeout(timer); done(); };
+        frame.onerror = () => {
+          clearTimeout(timer);
+          fail(Error('Local form could not load.'));
+        };
+        frame.src = '/form-preview';
+      });
+
+      const doc = frame.contentDocument;
+      window.MediabaseFormFields.applyMediabaseFields.call(
+        { document: doc }, result.plan
+      );
+      doc.getElementById('submission-id').value = result.previewId;
+
+      const attachment = new DataTransfer();
+      attachment.items.add(new File([file], result.plan.upload.fileName, {
+        type: file.type || 'application/octet-stream'
+      }));
+      doc.getElementById('audio-file').files = attachment.files;
+
+      for (const element of doc.querySelectorAll('input, textarea, select, button')) {
+        element.disabled = true;
+      }
+
+      const observed = await readActualForm(doc);
+      const verification = await fetch('/api/verify-form', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Intake-Token': config.token
+        },
+        body: JSON.stringify({ previewId: result.previewId, observed })
+      });
+
+      const check = await verification.json();
+      if (!verification.ok || check.verified !== true) {
+        throw Error('Form verification failed. Return to review and prepare again.');
+      }
+
+      prepared = { ...result, verification: check };
+      frame.hidden = false;
+      document.getElementById('prepared-heading').hidden = false;
+      message.textContent =
+        'Local form filled and independently checked, including the attached audio hash. Nothing submitted. Audio tags are unchanged; production readiness is not approved.';
+      frame.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (error) {
+      resetPreview();
+      message.textContent = error.message || 'Local preparation failed.';
+    } finally {
+      config.setBusy(false);
+    }
+  }
+
+  function connect(options) {
+    config = options;
+    panel = document.getElementById('form-workflow');
+  }
+
+  window.AudioFormFlow = {
+    connect, selectionChanged, resultsChanged, refreshControls,
+    report: () => prepared
+  };
+})();
