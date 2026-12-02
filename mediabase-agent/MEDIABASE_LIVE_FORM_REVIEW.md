@@ -123,3 +123,24 @@ Clarification to the earlier form observation: noValidate was false with
 JavaScript disabled, whereas the earlier normal-browser DOM reported true.
 Record both observation conditions; interactive and server validation remain
 unverified. MP3/WAV acceptance and upload-size limits are still unknown.
+
+## Live pre-submit DOM smoke check
+
+The separate `smokeMediabasePreSubmit.ts` command loads the public form with a
+single exact GET and rejects redirects and every additional browser request.
+It sets fixed fictional text and radio values in a disposable page and verifies
+them against the actual controls. The audio picker stays empty and the browser
+closes after the check. No sponsor metadata, audio, account, or browser session
+is supplied. From `mediabase-agent`:
+
+```sh
+node --import tsx scripts/smokeMediabasePreSubmit.ts --check-public-form
+```
+
+On December 2, 2026 at 5:59 p.m. Eastern, the public form returned HTTP 200.
+Eight text fields, the Remember Me group and four declaration groups matched
+their expected values. The guard permitted one GET and blocked 17 other
+requests. Observed write attempts, selected audio files and submit events were
+all zero. This check confirms field mapping and value readback with site scripts
+disabled. Interactive validation, uploads, receipts and server acceptance
+remain untested.
