@@ -9,7 +9,7 @@ class Sheet {
   constructor(name, id, rows = []) {
     this.name = name; this.id = id; this.rows = rows;
     this.maxRows = Math.max(2, rows.length); this.maxCols = 26;
-    this.notes = new Map(); this.hidden = new Set(); this.writes = 0;
+    this.notes = new Map(); this.richTexts = new Map(); this.hidden = new Set(); this.writes = 0;
   }
   getName() { return this.name; }
   getSheetId() { return this.id; }
@@ -28,6 +28,12 @@ class Sheet {
   insertRowsAfter(_, count) { this.maxRows += count; }
   insertColumnsAfter(_, count) { this.maxCols += count; }
   setFrozenRows() {}
+  setFrozenColumns() {}
+  setHiddenGridlines() {}
+  setRowHeight() {}
+  setRowHeights() {}
+  setColumnWidth() {}
+  getFilter() { return this.filter || null; }
   hideColumns(column) { this.hidden.add(column); }
   appendRow(row) {
     this.maxRows = Math.max(this.maxRows, this.getLastRow() + 1);
@@ -44,12 +50,33 @@ class Sheet {
     const s = this;
     return {
       column: c,
+      getNumRows() { return nr; },
+      createFilter() {
+        const range = this, criteria = new Map();
+        s.filter = {getRange: () => range,
+          getColumnFilterCriteria: c => criteria.get(c) || null,
+          setColumnFilterCriteria(c, value) {criteria.set(c, value); return this},
+          remove() {s.filter = null}};
+        return s.filter;
+      },
       getValues() { return Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => s.rows[r + i - 1]?.[c + j - 1] ?? '')); },
       getDisplayValues() { return this.getValues().map(row => row.map(v =>
         Object.prototype.toString.call(v) === '[object Date]' ? v.toISOString() : String(v).replace(/^'(?==)/, ''))); },
       getValue() { return this.getValues()[0][0]; },
       getNote() { return s.notes.get(`${r},${c}`) || ''; },
       setNote(text) { s.notes.set(`${r},${c}`, text); s.writes++; return this; },
+      setNotes(values) {
+        assert.equal(values.length, nr);
+        values.forEach((row, i) => {
+          assert.equal(row.length, nc);
+          row.forEach((text, j) => s.notes.set(`${r+i},${c+j}`, text));
+        });
+        return this;
+      },
+      setRichTextValues(values) {
+        values.forEach((row, i) => row.forEach((value, j) => s.richTexts.set(`${r+i},${c+j}`, value)));
+        return this.setValues(values.map(row => row.map(value => value.text)));
+      },
       setValues(values) {
         assert.equal(values.length, nr); values.forEach(row => assert.equal(row.length, nc));
         values.forEach((row, i) => { s.rows[r + i - 1] ??= []; row.forEach((v, j) => s.rows[r + i - 1][c + j - 1] = v); });
@@ -58,6 +85,9 @@ class Sheet {
       setValue(value) { return this.setValues([[value]]); },
       clearContent() { return this.setValues(Array.from({length: nr}, () => Array(nc).fill(''))); },
       setFontWeight() { return this; }, setWrapStrategy() { return this; },
+      setFontFamily() { return this; }, setFontSize() { return this; },
+      setVerticalAlignment() { return this; }, setHorizontalAlignment() { return this; },
+      setBackground() { return this; }, setBackgrounds() { return this; }, setFontColor() { return this; },
       getFormulas() { return this.getValues().map(row => row.map(() => '')); }
     };
   }
@@ -100,6 +130,12 @@ function setup(extraFiles = []) {
       getKeys: () => Object.keys(properties)
     }) },
     SpreadsheetApp: {
+      newRichTextValue: () => {
+        let text = ''; const links = [];
+        return {setText(value) {text = value; return this},
+          setLinkUrl(start, end, url) {assert.ok(start >= 0 && end <= text.length && end > start); links.push({start, end, url}); return this},
+          build() {return {text, links}}};
+      },
       openById: id => { assert.ok(books[id], 'known spreadsheet ID'); return books[id]; },
       openByUrl: url => { const id = url.match(/\/d\/([^/]+)/)[1]; assert.ok(books[id]); return books[id]; },
       flush() {}, WrapStrategy: { WRAP: 'WRAP' }

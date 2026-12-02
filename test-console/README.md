@@ -15,6 +15,7 @@ Use [DOCUMENT_TEST.md](./DOCUMENT_TEST.md) for the document workflow.
 | Config.js | DEV resource policy and configuration checks |
 | Bridge.js | Fixture queue, dispatcher and result contract |
 | DocumentRun.js | One-document extraction/research controller and usage receipts |
+| DailyPickup.js | Daily PDF scan and background batch scheduling |
 | ../scripts/mos-worker.cjs | Local Node worker for fixture suites only |
 
 For UI work, branch from the latest shared code and edit these sources, not a
@@ -41,6 +42,22 @@ The one-document experiment requires separate explicit configuration and
 operator consent and has no dollar cap. The console is a DEV tool; production
 Mediabase submission and the cross-agent handoff remain unimplemented.
 
+
+### Staging the existing DEV console on macOS
+
+Keep the private flat clasp checkout at `~/AppsScript/mos-dev-live`. Edit shared
+Marketing code at the repository root and console code in `test-console/`.
+From the repository, preview the files that differ:
+
+```sh
+node scripts/stage-mos-console.cjs
+```
+
+Review unexpected differences before replacing local edits. Use
+`node scripts/stage-mos-console.cjs --write` to copy the selected source files
+into that checkout. The helper adds the timer scope to its existing DEV manifest
+and preserves its private bindings. Run `clasp status` from the private checkout
+and confirm the target before pushing or updating the existing web deployment.
 
 For the real PDF workflow, follow **[DOCUMENT_TEST.md](DOCUMENT_TEST.md)**.
 The primary Marketing document button uses Apps Script directly: low extraction,

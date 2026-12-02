@@ -7,15 +7,19 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
     (window as any).testCalls=[];
     (window as any).testIntervals=[];
     window.setInterval=((callback:Function)=>{(window as any).testIntervals.push(callback);return (window as any).testIntervals.length;}) as any;
-    let run:any=paused?{runId:'document-run',documentName:'real.pdf',state:'PAUSED',phase:'RESEARCH',contactsImported:194,eligibleContacts:187,excludedContacts:7,contactsResearched:0,platformJobs:0,candidates:0,usage:{requests:0,estimatedUsd:null},busy:false}:null;
+    let run:any=paused?{runId:'document-run',documentName:'real.pdf',state:'PAUSED',phase:'RESEARCH',reviewEachBatch:true,contactsImported:194,eligibleContacts:187,excludedContacts:7,contactsResearched:0,platformJobs:0,candidates:0,usage:{requests:0,estimatedUsd:null},busy:false}:null;
     const client=(success?:Function,failure?:Function):any=>new Proxy({}, {get(_,key){
       if(key==='withSuccessHandler')return (cb:Function)=>client(cb,failure);
       if(key==='withFailureHandler')return (cb:Function)=>client(success,cb);
       return (...args:unknown[])=>{
         (window as any).testCalls.push({method:key,args});
         if(key==='mosStartDocumentTest')run={runId:'document-run',documentName:'real.pdf',state:'RUNNING',phase:'EXTRACTION',contactsImported:0,eligibleContacts:0,excludedContacts:0,contactsResearched:0,platformJobs:0,candidates:0,usage:{requests:0,estimatedUsd:null},busy:false};
-        if(key==='mosAdvanceDocumentTest')run={...run,state:'COMPLETE',phase:'COMPLETE',contactsImported:11,eligibleContacts:11,contactsResearched:11,imported:true,archived:true,usage:{requests:12,estimatedUsd:null,unknownUsageRequests:0}};
-        const data=key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'?{ready:document,run}:
+        if(key==='mosControlDocumentTest')run={...run,state:args[0]==='resume'?'RUNNING':'PAUSED'};
+        if(key==='mosAdvanceDocumentTest')run=run.reviewEachBatch?{...run,state:'PAUSED',contactsResearched:5,code:'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING'}:{...run,state:'COMPLETE',phase:'COMPLETE',contactsImported:11,eligibleContacts:11,contactsResearched:11,imported:true,archived:true,usage:{requests:12,estimatedUsd:null,unknownUsageRequests:0}};
+        if(key==='mosPrepareNextDocument')run=null;
+        const data=key==='mosPrepareNextDocument'?{ok:true,code:'NEXT_DOCUMENT_READY'}:
+          key==='mosGetNextDocumentSetup'?{ok:true,canPrepare:true}:
+          key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
           key==='mosGetSetupStatus'?{configuration:{ready:true,checks:[]},workflows:[]}:
           key==='mosGetTestDashboard'?{ready,workerOnline:ready,jobs:[]}:
           key==='mosQueueTest'?{ok:true,jobId:args[2],state:'QUEUED'}:{};
@@ -80,4 +84,31 @@ test('unfinished document suppresses fixture polling even when its panel is open
   await expect(page.locator('#worker')).toHaveText('Fixture dispatcher suspended while the document run is unfinished.');
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosGetTestDashboard'||c.method==='mosAdvanceDocumentTest'));
   expect(calls).toHaveLength(0);
+});
+
+test('next-document setup sends spreadsheet links without starting paid work',async({page})=>{
+  await consolePage(page,false,true);
+  await page.locator('#next-extraction').fill('https://docs.google.com/spreadsheets/d/NEW_EXTRACTION_BOOK/edit');
+  await page.locator('#next-contacts').fill('https://docs.google.com/spreadsheets/d/NEW_CONTACTS_BOOK/edit');
+  page.once('dialog',d=>d.accept());await page.locator('#next-document').click();
+  await expect(page.locator('#next-document-status')).toContainText('No paid work has started');
+  const calls=await page.evaluate(()=>(window as any).testCalls);
+  const setup=calls.find((c:any)=>c.method==='mosPrepareNextDocument');
+  expect(setup.args[0]).toContain('NEW_EXTRACTION_BOOK');expect(setup.args[1]).toContain('NEW_CONTACTS_BOOK');
+  expect(setup.args[3]).toBe('PREPARE_NEW_RUN');
+  expect(calls.some((c:any)=>['mosStartDocumentTest','mosAdvanceDocumentTest'].includes(c.method))).toBe(false);
+});
+test('declining next-document setup leaves configuration alone',async({page})=>{
+  await consolePage(page,false,true);page.once('dialog',d=>d.dismiss());
+  await page.locator('#next-document').click();
+  expect(await page.evaluate(()=>(window as any).testCalls.some((c:any)=>c.method==='mosPrepareNextDocument'))).toBe(false);
+});
+test('demo stops after a five-contact batch until the operator continues',async({page})=>{
+  await consolePage(page,true,true,true);
+  await expect(page.locator('#document-resume')).toHaveText('Continue next batch');
+  await page.locator('#document-resume').click();
+  await expect(page.locator('#document-status')).toContainText('5 / 187');
+  await expect(page.locator('#document-status')).toContainText('PAUSED');
+  await page.evaluate(()=>(window as any).testIntervals.forEach((fn:Function)=>fn()));
+  expect(await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosAdvanceDocumentTest').length)).toBe(1);
 });
