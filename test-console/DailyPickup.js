@@ -186,19 +186,30 @@ function mosPickupStep_(p, job) {
     if (!run.scheduled || run.documentId !== job.id || run.state === 'PAUSED') {
       throw Error('FINISH_OR_RESUME_CURRENT_DOCUMENT');
     }
+    // An imported report is expected in Processed even if the last extraction
+    // invocation did not yet persist the transition to the research phase.
     if (run.phase === 'EXTRACTION' && !run.lease &&
-        !p.getProperty('MA_JOB_' + job.id) && !p.getProperty('MA_REPORT_' + job.id) &&
         !mosPickupFindInInput_(mosDocumentContext_().input, job.id)) {
-      mosDocumentLock_(() => {
-        const current = mosDocumentRead_();
-        mosDocumentRequire_(current?.runId === run.runId && current.state === 'RUNNING' && !current.lease,
-          'DOCUMENT_RUN_MISMATCH');
-        current.state = 'COMPLETE'; current.phase = 'COMPLETE'; current.code = 'REMOVED_BEFORE_EXTRACTION';
-        current.eligibilityDigest = mosDocumentDigest_([]);
-        mosDocumentSave_(current);
-        mosPickupFinish_(p, job.id, 'Skipped a PDF removed before extraction began.');
-      });
-      return 'Skipped a PDF removed before extraction began.';
+      const checkpoint = JSON.parse(p.getProperty('MA_REPORT_' + job.id) || 'null');
+      if (checkpoint?.state !== 'IMPORTED') {
+        const stopped = mosDocumentLock_(() => {
+          const current = mosDocumentRead_();
+          mosDocumentRequire_(current?.runId === run.runId && current.state === 'RUNNING' && !current.lease,
+            'DOCUMENT_RUN_MISMATCH');
+          if (p.getProperty('MA_JOB_' + job.id) || p.getProperty('MA_REPORT_' + job.id)) {
+            current.state = 'PAUSED'; current.code = 'QUEUED_PDF_MOVED_OR_CHANGED';
+            mosDocumentSave_(current);
+            return true;
+          }
+          current.state = 'COMPLETE'; current.phase = 'COMPLETE'; current.code = 'REMOVED_BEFORE_EXTRACTION';
+          current.eligibilityDigest = mosDocumentDigest_([]);
+          mosDocumentSave_(current);
+          mosPickupFinish_(p, job.id, 'Skipped a PDF removed before extraction began.');
+          return false;
+        });
+        if (stopped) throw Error('QUEUED_PDF_MOVED_OR_CHANGED');
+        return 'Skipped a PDF removed before extraction began.';
+      }
     }
     const result = mosAdvanceDocument_(run.runId, job.id);
     mosDocumentRequire_(result.ready, result.code || 'DOCUMENT_STEP_FAILED');

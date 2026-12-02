@@ -255,6 +255,27 @@ test('pause during a paid batch leaves the request valid, then pauses the next b
   assert.equal(t.batches.length,1);
 });
 
+test('a removed active report is skipped only before extraction has a checkpoint',()=>{
+  for (const started of [false,true]) {
+    const t=fixture(),id=start(t),{c,p}=t;
+    const run=JSON.parse(p.MOS_DOCUMENT_RUN);run.scheduled=true;run.sharedBooks=true;p.MOS_DOCUMENT_RUN=JSON.stringify(run);
+    p.MOS_PICKUP_ACTIVE='PDF_ID';p.MOS_PICKUP_PDF_PDF_ID='{}';p.MOS_PICKUP_PDF_NEXT='{}';
+    if(started)p.MA_JOB_PDF_ID=JSON.stringify({sections:[{done:true}]});
+    t.ctx.input.getFilesByType=()=>({hasNext:()=>false});
+    if(started){
+      assert.throws(()=>c.mosPickupStep_(c.PropertiesService.getScriptProperties(),{id:'PDF_ID'}),/QUEUED_PDF_MOVED_OR_CHANGED/);
+      assert.equal(c.mosDocumentRead_().state,'PAUSED');
+      assert.ok(p.MA_JOB_PDF_ID);assert.ok(p.MOS_PICKUP_PDF_PDF_ID);
+    }else{
+      assert.match(c.mosPickupStep_(c.PropertiesService.getScriptProperties(),{id:'PDF_ID'}),/Skipped/);
+      assert.equal(c.mosDocumentRead_().code,'REMOVED_BEFORE_EXTRACTION');
+      assert.equal(p.MOS_PICKUP_PDF_PDF_ID,undefined);
+    }
+    assert.equal(c.mosDocumentRead_().runId,id);
+    assert.ok(p.MOS_PICKUP_PDF_NEXT);assert.equal(t.paid(),0);
+  }
+});
+
 test('automatic parser processes only the selected file and never dispatches folder-wide CSV import',()=>{
   const t=fixture(),c=t.c;
   require('node:vm').runInContext("MOS_DOCUMENT_EXECUTION={pickupId:'selected'}",c);

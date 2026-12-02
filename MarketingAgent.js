@@ -129,7 +129,11 @@ function runMarketingAgent() {
     return stats;
   } catch (error) {
     if (error && typeof error.message === "string") error.message = marketingRedact_(error.message);
-    logMarketingFailure_("RUN", "", error);
+    try {
+      logMarketingFailure_("RUN", "", error);
+    } catch (logError) {
+      console.error("Could not write Marketing_Run_Log: " + marketingRedact_(String(logError.message)));
+    }
     throw error;
   } finally {
     marketingReleaseRun_(run);
