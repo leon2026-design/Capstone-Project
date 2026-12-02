@@ -47,6 +47,7 @@ function djEnrichmentLiveLease_(lease) {
 	lock.waitLock(10000);
 	try {
 		const props = PropertiesService.getScriptProperties();
+		if (!lease && typeof marketingAutomationBlocked_ === "function" && marketingAutomationBlocked_()) return null;
 		let current = null;
 		try { current = JSON.parse(props.getProperty(DJ_ENRICHMENT_LIVE_LEASE) || "null"); } catch (_) {}
 		if (lease) {
@@ -66,7 +67,9 @@ function djEnrichmentLiveLease_(lease) {
  * Researches a small batch of actionable contacts, resuming unfinished jobs first.
  * Run it from the editor or a time-driven trigger; overlapping executions are skipped.
  */
-function runDJEnrichmentLive(selectedContactIds) {
+function runDJEnrichmentLive(options) {
+	// Scheduled callers supply an automatic cohort without changing benchmark settings.
+	const opts = options || {};
 	const lease = djEnrichmentLiveLease_(null);
 	if (!lease) {
 		console.log("MA-06 enrichment: another enrichment run is active; skipped.");
@@ -80,21 +83,25 @@ function runDJEnrichmentLive(selectedContactIds) {
 	try {
 		ss = SpreadsheetApp.openById(djEnrichmentText(props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID")));
 		const settings = djEnrichmentLiveSettings_(props);
-		// Time-driven triggers may pass an event object. Only the document controller passes an array.
-		const selected = Array.isArray(selectedContactIds) ? new Set(selectedContactIds) : null;
-		const acceptJob = row => !selected || selected.has(row[1]);
+		const allowed = Array.isArray(opts.contactIds) ? new Set(opts.contactIds) : null;
+		const inScope = row => (!allowed || allowed.has(row[1])) &&
+			settings.platforms.includes(row[3]);
 		const researchDeadline = djEnrichmentLiveResearchDeadline_(started, settings.budgetMs);
-		provider = djEnrichmentCreateOpenAIProvider({ platforms: settings.platforms, deadline: researchDeadline });
+		provider = djEnrichmentCreateOpenAIProvider({
+			platforms: settings.platforms, deadline: researchDeadline,
+			disableCache: props.getProperty("MA_R1_DISABLE_CACHE") === "true"
+		});
 		// With the lease held, PROCESSING jobs belong to an execution that already ended.
-		djEnrichmentResume(ss, [provider], { maxProviderRequests: 0, acceptJob });
+		djEnrichmentResume(ss, [provider], { maxProviderRequests: 0, acceptJob: allowed ? inScope : undefined });
 		const queued = () => djEnrichmentReadTable(ss, DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS)
-			.rows.filter(row => row[5] === "QUEUED" && acceptJob(row)).length;
+			.rows.filter(row => row[5] === "QUEUED" && inScope(row)).length;
 		if (!queued()) {
 			const researched = new Map();
 			djEnrichmentReadTable(ss, DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS).rows
 				.forEach(row => researched.set(row[1], (researched.get(row[1]) || new Set()).add(row[3])));
 			const targets = djEnrichmentReadTargets(ss).filter(target => target.contactId &&
-				(selected ? selected.has(target.contactId) : !settings.contactIds.length || settings.contactIds.includes(target.contactId)) &&
+				(allowed ? allowed.has(target.contactId) :
+					(!settings.contactIds.length || settings.contactIds.includes(target.contactId))) &&
 				!settings.platforms.every(platform =>
 					(researched.get(target.contactId) || new Set()).has(platform)));
 			summary.queued = djEnrichmentQueueTargets(ss, targets, [provider], {
@@ -104,7 +111,7 @@ function runDJEnrichmentLive(selectedContactIds) {
 		}
 		const jobLimit = settings.maxContacts * settings.platforms.length;
 		const pendingJobs = djEnrichmentReadTable(ss, DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS)
-			.rows.filter(row => row[5] === "QUEUED" && acceptJob(row));
+			.rows.filter(row => row[5] === "QUEUED" && inScope(row));
 		const seenContacts = new Set();
 		const completedJobs = new Set();
 		// A request may take its full timeout, so stop starting new ones well before the 6-minute limit.
@@ -120,7 +127,8 @@ function runDJEnrichmentLive(selectedContactIds) {
 			if (!seenContacts.has(contact) && seenContacts.size >= settings.maxContacts) break;
 			seenContacts.add(contact);
 			const result = djEnrichmentProcessQueued(ss, [provider], {
-				acceptJob, maxProviderRequests: 1, maxAttempts: 3, maxResultsPerProvider: 5,
+				jobIds: pendingJobs.filter(row => !completedJobs.has(row[0])).map(row => row[0]),
+				maxProviderRequests: 1, maxAttempts: 3, maxResultsPerProvider: 5,
 				// At most two OpenAI requests plus bounded page inspections.
 				maxApiCallsPerRun: 2 + 2 * djEnrichmentOpenAIConfig_().maxPages
 			});

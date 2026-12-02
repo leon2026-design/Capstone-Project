@@ -1,7 +1,7 @@
 const DJ_ACTIONABLE_HEADERS = [
   "Contact ID", "DJ Name", "Campaign / Release", "Engagement Status",
   "Rating", "Comments", "Favorite Remix", "Email", "Social Accounts",
-  "Contact Status", "Suggested Follow-Up", "Source Report", "Last Updated"
+  "Research Status", "Suggested Follow-Up", "Source Report", "Last Updated"
 ];
 const MARKETING_ERROR_HEADERS = ["Timestamp", "Stage", "Source ID", "Error"];
 
@@ -46,6 +46,7 @@ function marketingClaimRun_() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(10000)) return null;
   try {
+    if (typeof marketingAutomationBlocked_ === "function" && marketingAutomationBlocked_()) return null;
     const lease = marketingReadLease_();
     if (lease && lease.expiresAt > Date.now()) return null;
     const run = {owner: Utilities.getUuid(), startedAt: Date.now()};
@@ -138,20 +139,69 @@ function runMarketingAgent() {
 
 function marketingInitialize_() {
   const props = PropertiesService.getScriptProperties();
-  const required = ["PARSER_INPUT_FOLDER", "PARSER_OUTPUT_FOLDER",
-    "SPREADSHEET_DATA_EXTRACTION", "CONTACT_DATABASE_SPREADSHEET_ID", marketingExtractionProvider_().keyProperty];
+
+  const required = [
+    "PARSER_INPUT_FOLDER",
+    "PARSER_OUTPUT_FOLDER",
+    "SPREADSHEET_DATA_EXTRACTION",
+    "CONTACT_DATABASE_SPREADSHEET_ID",
+    marketingExtractionProvider_().keyProperty
+  ];
+
   required.forEach(key => {
-    if (!trimCellText(props.getProperty(key))) throw new Error("Missing Script Property: " + key);
+    if (!trimCellText(props.getProperty(key))) {
+      throw new Error("Missing Script Property: " + key);
+    }
   });
-  if (props.getProperty("PARSER_INPUT_FOLDER") === props.getProperty("PARSER_OUTPUT_FOLDER") ||
-      props.getProperty("SPREADSHEET_DATA_EXTRACTION") === props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID"))
-    throw new Error("Use distinct input/output folders and extraction/contact spreadsheets.");
-  const db = SpreadsheetApp.openById(props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID"));
-  const master = db.getSheetByName("Master_Contacts");
-  if (!master) throw new Error("Create Master_Contacts with MASTER_CONTACT_HEADERS before installing.");
+
+  if (
+    props.getProperty("PARSER_INPUT_FOLDER") ===
+      props.getProperty("PARSER_OUTPUT_FOLDER") ||
+    props.getProperty("SPREADSHEET_DATA_EXTRACTION") ===
+      props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID")
+  ) {
+    throw new Error(
+      "Use distinct input/output folders and extraction/contact spreadsheets."
+    );
+  }
+
+  const db = SpreadsheetApp.openById(
+    props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID")
+  );
+
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
-  try { createCampaignHistoryStore(master); } finally { lock.releaseLock(); }
+
+  try {
+    let master = db.getSheetByName("Master_Contacts");
+
+    // Create the tab if it doesn't exist.
+    if (!master) {
+      master = db.insertSheet("Master_Contacts");
+    }
+
+    // Add headers only when the tab is empty.
+    if (master.getLastRow() === 0) {
+      if (master.getMaxColumns() < MASTER_CONTACT_HEADERS.length) {
+        master.insertColumnsAfter(
+          master.getMaxColumns(),
+          MASTER_CONTACT_HEADERS.length - master.getMaxColumns()
+        );
+      }
+
+      master
+        .getRange(1, 1, 1, MASTER_CONTACT_HEADERS.length)
+        .setValues([MASTER_CONTACT_HEADERS])
+        .setFontWeight("bold");
+
+      master.setFrozenRows(1);
+    }
+
+    // Add campaign-history columns and validate existing headers.
+    createCampaignHistoryStore(master);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // Install once, as the account that owns the input folders and spreadsheets.
@@ -223,56 +273,812 @@ function marketingEngagement_(entry) {
 function marketingRefreshActionable_(db, source) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
+
   try {
-    const master = djEngagementReadSheet(db.getSheetByName("Master_Contacts"),
-      [...MASTER_CONTACT_HEADERS, "Campaign History Data"], "Master_Contacts");
+    const master = djEngagementReadSheet(
+      db.getSheetByName("Master_Contacts"),
+      [...MASTER_CONTACT_HEADERS, "Campaign History Data"],
+      "Master_Contacts"
+    );
+
     const rows = [];
+    const socialCandidates = marketingReadSocialCandidates_(db);
+    const research = marketingReadResearchProgress_(db);
+    const historyNotes = new Map();
+    const researchNotes = new Map();
+
     for (const row of master.rows) {
       if (!row.some(trimCellText)) continue;
-      const get = header => trimCellText(row[master.columns[header]]);
+
+      const get = header =>
+        trimCellText(row[master.columns[header]]);
+
       const id = get("Contact ID");
       const verified = djSocialProfileGetVerified(db, id);
-      const contactStatus = verified.length || /^(?:verified|reviewed)$/i.test(get("Review Status")) ?
-        "VERIFIED" : "UNVERIFIED";
-      for (const entry of parseSavedCampaignHistory(get("Campaign History Data"), id)) {
+
+      const socialAccounts = marketingSocialAccountsDisplay_(
+        get("Social Accounts"),
+        verified,
+        socialCandidates.get(id) || []
+      );
+
+      const progress = marketingContactResearchProgress_(
+        id,
+        verified,
+        research
+      );
+
+      const masterHeaders = master.headers ||
+        Object.keys(master.columns).sort(
+          (a, b) => master.columns[a] - master.columns[b]
+        );
+
+      if (
+        typeof djEnrichmentIsExcluded === "function" &&
+        djEnrichmentIsExcluded(row, masterHeaders)
+      ) {
+        progress.label = "Research excluded";
+        progress.note =
+          "This contact is excluded by the existing research policy fields.";
+      } else if (
+        typeof djEnrichmentIdentity === "function" &&
+        !djEnrichmentIdentity({
+          name: get("Name / DJ Alias"),
+          station: get("Station / Venue / Organization"),
+          city: get("City"),
+          region: get("State / Region"),
+          country: get("Country")
+        }).usable
+      ) {
+        progress.label = "Research incomplete";
+        progress.note =
+          "Insufficient identity information for research.";
+      }
+
+      const history = parseSavedCampaignHistory(
+        get("Campaign History Data"),
+        id
+      );
+
+      historyNotes.set(
+        id,
+        campaignHistoryPresentation(history).note
+      );
+      researchNotes.set(id, progress.note);
+
+      for (const entry of history) {
         const engagement = marketingEngagement_(entry);
-        rows.push([id, get("Name / DJ Alias"), entry.campaign, engagement.status,
-          entry.rating, entry.comments, entry.favoriteTrack, get("Email"),
-          joinUniqueLines([get("Social Accounts"), ...verified.map(profile => profile.profileUrl)]),
-          contactStatus, engagement.followUp, entry.sourceUrl,
-          [entry.extractedAt, entry.firstSavedAt].filter(campaignExtractionTime).sort().pop()]);
+
+        rows.push([
+          id,
+          get("Name / DJ Alias"),
+          entry.campaign,
+          engagement.status,
+          entry.rating,
+          entry.comments,
+          entry.favoriteTrack,
+          get("Email"),
+          socialAccounts,
+          progress.label,
+          engagement.followUp,
+          entry.sourceUrl,
+          [entry.extractedAt, entry.firstSavedAt]
+            .filter(campaignExtractionTime)
+            .sort()
+            .pop()
+        ]);
       }
     }
+
     const logSheet = db.getSheetByName("Import_Log");
+
     if (logSheet) {
-      const log = djEngagementReadSheet(logSheet, CONTACT_IMPORT_LOG_HEADERS, "Import_Log");
+      const log = djEngagementReadSheet(
+        logSheet,
+        CONTACT_IMPORT_LOG_HEADERS,
+        "Import_Log"
+      );
+
       for (const pending of djEngagementPendingReviews(db)) {
         try {
-          const logRow = djEngagementFindUnique(log.rows, log.columns["Observation Key"], pending.observationId, "observation");
-          const entry = djEngagementReadSource(source, logRow, log.columns, pending.observationId);
-          rows.push(["", pending.djReportedName, entry.campaign, marketingEngagement_(entry).status,
-            entry.rating, entry.comments, entry.favoriteTrack, pending.email, pending["Social Accounts"],
-            "UNRESOLVED_IDENTITY", "IDENTITY_REVIEW", entry.sourceUrl, entry.extractedAt]);
+          const logRow = djEngagementFindUnique(
+            log.rows,
+            log.columns["Observation Key"],
+            pending.observationId,
+            "observation"
+          );
+
+          const entry = djEngagementReadSource(
+            source,
+            logRow,
+            log.columns,
+            pending.observationId
+          );
+
+          rows.push([
+            "",
+            pending.djReportedName,
+            entry.campaign,
+            marketingEngagement_(entry).status,
+            entry.rating,
+            entry.comments,
+            entry.favoriteTrack,
+            pending.email,
+            pending["Social Accounts"],
+            "Identity unresolved",
+            "IDENTITY_REVIEW",
+            entry.sourceUrl,
+            entry.extractedAt
+          ]);
         } catch (error) {
-          // Do not publish a success-shaped list that silently omits a pending recipient.
-          console.error("Actionable identity " + pending.observationId + ": " + error.message);
-          rows.push(["", pending.djReportedName, pending.sourceTab, "", "", "", "", pending.email,
-            pending["Social Accounts"], "UNRESOLVED_IDENTITY", "IDENTITY_REVIEW",
-            pending.sourceUrl, ""]);
+          console.error(
+            "Actionable identity " +
+            pending.observationId +
+            ": " +
+            error.message
+          );
+
+          rows.push([
+            "",
+            pending.djReportedName,
+            pending.sourceTab,
+            "",
+            "",
+            "",
+            "",
+            pending.email,
+            pending["Social Accounts"],
+            "Identity unresolved",
+            "IDENTITY_REVIEW",
+            pending.sourceUrl,
+            ""
+          ]);
         }
       }
     }
-    rows.sort((a, b) => a[1].localeCompare(b[1]) || a[2].localeCompare(b[2]));
-    const sheet = djIdentityEnsureReviewSheet(db, "DJ_Actionable_Contacts", DJ_ACTIONABLE_HEADERS);
+
+    rows.sort(
+      (a, b) =>
+        a[1].localeCompare(b[1]) ||
+        a[2].localeCompare(b[2])
+    );
+
+    const sheet = marketingEnsureActionableSheet_(db);
     const oldRows = sheet.getLastRow();
     const matrix = [DJ_ACTIONABLE_HEADERS, ...rows];
+
     ensureSheetRowCapacity(sheet, matrix.length);
-    sheet.getRange(1, 1, matrix.length, DJ_ACTIONABLE_HEADERS.length)
-      .setValues(matrix.map(row => row.map(asLiteralCellValue)));
-    if (oldRows > matrix.length)
-      sheet.getRange(matrix.length + 1, 1, oldRows - matrix.length, DJ_ACTIONABLE_HEADERS.length).clearContent();
+
+    sheet
+      .getRange(
+        1, 1,
+        matrix.length,
+        DJ_ACTIONABLE_HEADERS.length
+      )
+      .setValues(
+        matrix.map(row => row.map(asLiteralCellValue))
+      );
+
+    if (rows.length) {
+      // Explicit clickable links in Social Accounts.
+      sheet
+        .getRange(2, 9, rows.length, 1)
+        .setRichTextValues(
+          rows.map(row => [
+            marketingSocialRichText_(row[8])
+          ])
+        );
+
+      // Full campaign history on Campaign / Release.
+      sheet
+        .getRange(2, 3, rows.length, 1)
+        .setNotes(
+          rows.map(row => [
+            row[0]
+              ? historyNotes.get(row[0]) || ""
+              : "Identity unresolved; history has not been linked to a contact."
+          ])
+        );
+
+      // Platform-by-platform research details.
+      sheet
+        .getRange(2, 10, rows.length, 1)
+        .setNotes(
+          rows.map(row => [
+            row[0]
+              ? researchNotes.get(row[0]) || ""
+              : "Research waits for a resolved Contact ID."
+          ])
+        );
+
+      sheet
+        .getRange(2, 9, rows.length, 2)
+        .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+    }
+
+    // Remove stale output and notes if the list becomes shorter.
+    if (oldRows > matrix.length) {
+      const leftover = oldRows - matrix.length;
+
+      sheet
+        .getRange(
+          matrix.length + 1,
+          1,
+          leftover,
+          DJ_ACTIONABLE_HEADERS.length
+        )
+        .clearContent();
+
+      const emptyNotes = Array.from(
+        { length: leftover },
+        () => [""]
+      );
+
+      sheet
+        .getRange(matrix.length + 1, 3, leftover, 1)
+        .setNotes(emptyNotes);
+
+      sheet
+        .getRange(matrix.length + 1, 10, leftover, 1)
+        .setNotes(emptyNotes);
+    }
+
     sheet.setFrozenRows(1);
+    marketingFormatActionableSheet_(sheet);
     SpreadsheetApp.flush();
-    return {rows: rows.length, url: db.getUrl().split("#")[0] + "#gid=" + sheet.getSheetId()};
-  } finally { lock.releaseLock(); }
+
+    return {
+      rows: rows.length,
+      url:
+        db.getUrl().split("#")[0] +
+        "#gid=" +
+        sheet.getSheetId()
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
+
+// Read researched social accounts, grouped by Contact ID.
+function marketingReadSocialCandidates_(db) {
+  const sheet = db.getSheetByName("DJ_Enrichment_Candidates");
+  const grouped = new Map();
+
+  if (!sheet || sheet.getLastRow() < 2) return grouped;
+
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = values[0];
+
+  const required = [
+    "Contact ID",
+    "Platform",
+    "Candidate URL",
+    "Review Status"
+  ];
+
+  required.forEach(header => {
+    if (headers.indexOf(header) < 0) {
+      throw new Error(
+        "DJ_Enrichment_Candidates is missing " + header
+      );
+    }
+  });
+
+  const platforms = [
+    "INSTAGRAM", "TIKTOK", "FACEBOOK", "X", "TWITTER",
+    "YOUTUBE", "MIXCLOUD", "SOUNDCLOUD"
+  ];
+
+  values.slice(1).forEach(row => {
+    const get = header =>
+      String(row[headers.indexOf(header)] || "").trim();
+
+    const id = get("Contact ID");
+    const platform = get("Platform").toUpperCase();
+    const url = get("Candidate URL");
+    const status = get("Review Status").toUpperCase();
+
+    if (
+      !id ||
+      !platforms.includes(platform) ||
+      !/^https?:\/\//i.test(url)
+    ) {
+      return;
+    }
+
+    const list = grouped.get(id) || [];
+
+    list.push({
+      platform,
+      url,
+      rejected: status === "REJECTED"
+    });
+
+    grouped.set(id, list);
+  });
+
+  return grouped;
+}
+
+
+// Combine saved accounts, suggestions, and verified profiles.
+// This changes the display only, not the underlying review decisions.
+function marketingSocialAccountsDisplay_(
+  savedAccounts,
+  verified,
+  candidates
+) {
+  const labels = {
+    INSTAGRAM: "Instagram",
+    TIKTOK: "TikTok",
+    FACEBOOK: "Facebook",
+    X: "X",
+    TWITTER: "X",
+    YOUTUBE: "YouTube",
+    MIXCLOUD: "Mixcloud",
+    SOUNDCLOUD: "SoundCloud"
+  };
+
+  // Treat equivalent URLs as the same account.
+  const key = value => String(value)
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .replace(/^twitter\.com\//i, "x.com/")
+    .split(/[?#]/)[0]
+    .replace(/\/+$/, "")
+    .toLowerCase();
+
+  const entries = new Map();
+
+  const add = (url, platform, status, priority) => {
+    if (!url) return;
+
+    const id = key(url);
+    const existing = entries.get(id);
+
+    if (existing && existing.priority >= priority) return;
+
+    const label = labels[String(platform || "").toUpperCase()];
+
+    entries.set(id, {
+      priority,
+      text:
+        (label ? label + ": " : "") +
+        url +
+        " — " +
+        status
+    });
+  };
+
+  // Existing saved accounts are not automatically verified.
+  String(savedAccounts || "")
+    .split(/\r?\n/)
+    .map(value => value.trim())
+    .filter(Boolean)
+    .forEach(line => {
+      const url = line.match(
+        /(?:https?:\/\/)?(?:www\.)?(?:instagram\.com|tiktok\.com|facebook\.com|x\.com|twitter\.com|youtube\.com|mixcloud\.com|soundcloud\.com)\/[^\s,;]+/i
+      );
+
+      if (url) {
+        const platform = url[0]
+          .replace(/^https?:\/\//i, "")
+          .replace(/^www\./i, "")
+          .split(".")[0];
+
+        add(url[0], platform, "Saved account; not verified", 1);
+      } else {
+        add(line, "", "Saved account; not verified", 1);
+      }
+    });
+
+  // Do not show rejected candidate URLs as suggestions.
+  const rejected = new Set(
+    candidates
+      .filter(candidate => candidate.rejected)
+      .map(candidate => key(candidate.url))
+  );
+
+  candidates
+    .filter(candidate =>
+      !candidate.rejected &&
+      !rejected.has(key(candidate.url))
+    )
+    .forEach(candidate => {
+      add(
+        candidate.url,
+        candidate.platform,
+        "Suggested",
+        2
+      );
+    });
+
+  // Verified profiles take precedence over duplicate suggestions.
+  verified.forEach(profile => {
+    add(profile.profileUrl, profile.platform, "Verified", 3);
+  });
+
+  return [...entries.values()]
+    .sort((a, b) =>
+      b.priority - a.priority ||
+      a.text.localeCompare(b.text)
+    )
+    .map(entry => entry.text)
+    .join("\n");
+}
+
+
+// Refresh the output using saved data. No research API calls.
+function refreshActionableContacts() {
+  const props = PropertiesService.getScriptProperties();
+
+  return marketingRefreshActionable_(
+    SpreadsheetApp.openById(
+      props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID")
+    ),
+    SpreadsheetApp.openById(
+      props.getProperty("SPREADSHEET_DATA_EXTRACTION")
+    )
+  );
+}
+
+// Read saved jobs once, including their latest statuses.
+function marketingReadResearchProgress_(db) {
+  const props = PropertiesService.getScriptProperties();
+
+  const settings =
+    typeof djEnrichmentLiveSettings_ === "function"
+      ? djEnrichmentLiveSettings_(props)
+      : {
+          platforms: String(
+            props.getProperty("MA06_PLATFORMS") || ""
+          )
+            .split(",")
+            .map(p => p.trim().toUpperCase())
+            .filter(Boolean)
+        };
+
+  const result = {
+    platforms: [...new Set(settings.platforms)],
+    jobs: new Map()
+  };
+
+  const sheet = db.getSheetByName("DJ_Enrichment_Jobs");
+
+  if (!sheet || sheet.getLastRow() < 2) return result;
+
+  const values = sheet.getDataRange().getDisplayValues();
+  const headers = values[0];
+
+  [
+    "Contact ID",
+    "Research Target",
+    "Job Status",
+    "Updated At"
+  ].forEach(header => {
+    if (headers.indexOf(header) < 0) {
+      throw new Error(
+        "DJ_Enrichment_Jobs is missing " + header
+      );
+    }
+  });
+
+  values.slice(1).forEach(row => {
+    const get = header =>
+      String(row[headers.indexOf(header)] || "").trim();
+
+    const id = get("Contact ID");
+    const platform = get("Research Target").toUpperCase();
+
+    if (!id || !platform) return;
+
+    const key = id + "|" + platform;
+    const list = result.jobs.get(key) || [];
+
+    list.push({
+      status: get("Job Status").toUpperCase(),
+      updated: Date.parse(get("Updated At")) || 0
+    });
+
+    result.jobs.set(key, list);
+  });
+
+  return result;
+}
+
+
+// Calculate progress across ALL selected platforms.
+// A platform with no job yet still counts as waiting.
+function marketingContactResearchProgress_(
+  id,
+  verified,
+  research
+) {
+  if (!id) {
+    return {
+      label: "Identity unresolved",
+      note: "No resolved Contact ID."
+    };
+  }
+
+  if (!research.platforms.length) {
+    return {
+      label: "Research not configured",
+      note: "No research platforms are configured."
+    };
+  }
+
+  const finished = [
+    "VERIFIED",
+    "NOT_FOUND",
+    "PENDING_REVIEW",
+    "APPROVED_FOR_MA05",
+    "REJECTED"
+  ];
+
+  const states = research.platforms.map(platform => {
+    const jobs = research.jobs.get(id + "|" + platform) || [];
+
+    const active =
+      jobs.find(j => j.status === "PROCESSING") ||
+      jobs.find(j => j.status === "QUEUED");
+
+    const latest = jobs.reduce(
+      (a, b) => !a || b.updated >= a.updated ? b : a,
+      null
+    );
+
+    const isVerified = verified.some(
+      p => String(p.platform).toUpperCase() === platform
+    );
+
+    const status = active
+      ? active.status
+      : isVerified
+        ? "VERIFIED"
+        : latest
+          ? latest.status
+          : "NOT_QUEUED";
+
+    return { platform, status };
+  });
+
+  const count = states.filter(
+    s => finished.includes(s.status)
+  ).length;
+
+  let label;
+
+  if (states.some(s => s.status === "PROCESSING")) {
+    label = "Researching";
+  } else if (
+    states.some(s =>
+      ["QUEUED", "NOT_QUEUED"].includes(s.status)
+    )
+  ) {
+    label = "Waiting for research";
+  } else {
+    label = count === states.length
+      ? "Research finished"
+      : "Research incomplete";
+  }
+
+  return {
+    label,
+    note:
+      count + "/" + states.length + " platforms finished.\n" +
+      states.map(s => s.platform + ": " + s.status).join("\n") +
+      "\n\nFinished means research has an outcome, not that all accounts are verified."
+  };
+}
+
+
+// Make each URL clickable while keeping the labels visible.
+function marketingSocialRichText_(value) {
+  const text = String(value || "");
+  const builder = SpreadsheetApp.newRichTextValue()
+    .setText(text);
+
+  const pattern = /https?:\/\/[^\s<>]+|(?:www\.)?(?:instagram\.com|tiktok\.com|facebook\.com|x\.com|twitter\.com|youtube\.com|mixcloud\.com|soundcloud\.com)\/[^\s<>]+/gi;
+
+  let match;
+
+  while ((match = pattern.exec(text)) !== null) {
+    const url = match[0].replace(/[.,;!?)\]]+$/, "");
+    const target = /^https?:\/\//i.test(url)
+      ? url
+      : "https://" + url;
+
+    builder.setLinkUrl(
+      match.index,
+      match.index + url.length,
+      target
+    );
+  }
+
+  return builder.build();
+}
+
+
+// Rename the old output header without clearing existing data.
+function marketingEnsureActionableSheet_(db) {
+  const sheet = db.getSheetByName("DJ_Actionable_Contacts");
+
+  if (sheet) {
+    const current = sheet
+      .getRange(1, 1, 1, DJ_ACTIONABLE_HEADERS.length)
+      .getDisplayValues()[0];
+
+    const legacy = DJ_ACTIONABLE_HEADERS.map(
+      header => header === "Research Status"
+        ? "Contact Status"
+        : header
+    );
+
+    if (current.every((header, i) => header === legacy[i])) {
+      sheet.getRange(1, 10).setValue("Research Status");
+    }
+
+    // Preserve but hide extra columns from the earlier version.
+    if (sheet.getLastColumn() >= 17) {
+      const extra = sheet
+        .getRange(1, 14, 1, 4)
+        .getDisplayValues()[0];
+
+      const expected = [
+        "Research Status",
+        "Suggested Profiles (Unverified)",
+        "Research Sources",
+        "Research Updated At"
+      ];
+
+      if (extra.every((header, i) => header === expected[i])) {
+        sheet.getRange(1, 14).setValue("Legacy Research Status");
+        sheet.hideColumns(14, 4);
+      }
+    }
+  }
+
+  return djIdentityEnsureReviewSheet(
+    db,
+    "DJ_Actionable_Contacts",
+    DJ_ACTIONABLE_HEADERS
+  );
+}
+
+// Format the existing output without running extraction or research.
+function formatActionableContacts() {
+  const props = PropertiesService.getScriptProperties();
+
+  const db = SpreadsheetApp.openById(
+    props.getProperty("CONTACT_DATABASE_SPREADSHEET_ID")
+  );
+
+  const sheet = db.getSheetByName("DJ_Actionable_Contacts");
+
+  if (!sheet) {
+    throw new Error("Refresh Actionable Contacts first.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+
+  try {
+    marketingFormatActionableSheet_(sheet);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function marketingFormatActionableSheet_(sheet) {
+  const lastRow = Math.max(1, sheet.getLastRow());
+  const columns = DJ_ACTIONABLE_HEADERS.length;
+
+  sheet.setHiddenGridlines(true);
+  sheet.setFrozenRows(1);
+
+  // Freeze Contact ID and DJ Name.
+  // Contact ID is hidden below, so DJ Name stays visible.
+  sheet.setFrozenColumns(2);
+
+  sheet
+    .getRange(1, 1, lastRow, columns)
+    .setFontFamily("Arial")
+    .setFontSize(10)
+    .setVerticalAlignment("top")
+    .setWrapStrategy(SpreadsheetApp.WrapStrategy.WRAP);
+
+  // Header styling.
+  sheet
+    .getRange(1, 1, 1, columns)
+    .setBackground("#173D46")
+    .setFontColor("#FFFFFF")
+    .setFontWeight("bold")
+    .setVerticalAlignment("middle");
+
+  sheet.setRowHeight(1, 42);
+
+  // Widths follow the existing column order.
+  const widths = [
+    120, // Contact ID — hidden
+    160, // DJ Name
+    240, // Campaign / Release
+    170, // Engagement Status
+    90,  // Rating
+    280, // Comments
+    190, // Favorite Remix — hidden
+    210, // Email
+    300, // Social Accounts
+    160, // Research Status
+    180, // Suggested Follow-Up
+    120, // Source Report — hidden
+    160  // Last Updated — hidden
+  ];
+
+  widths.forEach((width, index) => {
+    sheet.setColumnWidth(index + 1, width);
+  });
+
+  // Hide supporting fields without deleting them.
+  sheet.hideColumns(1);
+  sheet.hideColumns(7);
+  sheet.hideColumns(12, 2);
+
+  if (lastRow > 1) {
+    const backgrounds = Array.from(
+      { length: lastRow - 1 },
+      (_, index) => Array(columns).fill(
+        index % 2 === 0 ? "#FFFFFF" : "#F1F6F7"
+      )
+    );
+
+    sheet
+      .getRange(2, 1, lastRow - 1, columns)
+      .setBackgrounds(backgrounds);
+
+    sheet
+      .getRange(2, 2, lastRow - 1, 1)
+      .setFontWeight("bold");
+
+    sheet
+      .getRange(2, 5, lastRow - 1, 1)
+      .setHorizontalAlignment("center");
+
+    sheet.setRowHeights(2, lastRow - 1, 84);
+  }
+
+  // Add or resize the filter while preserving its criteria.
+  const filterRows = Math.max(2, lastRow);
+  ensureSheetRowCapacity(sheet, filterRows);
+
+  let filter = sheet.getFilter();
+
+  if (
+    filter &&
+    filter.getRange().getNumRows() !== filterRows
+  ) {
+    const criteria = Array.from(
+      { length: columns },
+      (_, index) => filter.getColumnFilterCriteria(index + 1)
+    );
+
+    filter.remove();
+
+    filter = sheet
+      .getRange(1, 1, filterRows, columns)
+      .createFilter();
+
+    criteria.forEach((criterion, index) => {
+      if (criterion) {
+        filter.setColumnFilterCriteria(index + 1, criterion);
+      }
+    });
+  } else if (!filter) {
+    sheet
+      .getRange(1, 1, filterRows, columns)
+      .createFilter();
+  }
+}
+

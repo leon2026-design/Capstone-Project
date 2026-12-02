@@ -293,7 +293,12 @@ function mosAdvanceDocument_(runId, pickupId) {
     if (!owned) return mosGetDocumentStatus();
     MOS_DOCUMENT_EXECUTION = {runId: owned.runId, leaseId: owned.lease.id, pickupId: owned.scheduled ? owned.documentId : null};
     if (owned.phase === 'EXTRACTION') runMarketingAgent();
-    else runDJEnrichmentLive(owned.sharedBooks ? owned.batch : undefined);
+    else {
+      runDJEnrichmentLive(owned.sharedBooks ? {contactIds: owned.batch} : undefined);
+      const ctx = mosDocumentContext_();
+      djFollowUpSync(ctx.db);
+      marketingRefreshActionable_(ctx.db, ctx.source);
+    }
     mosDocumentLock_(() => {
       const ctx = mosDocumentContext_(), s = mosDocumentRead_();
       mosDocumentRequire_(s.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');

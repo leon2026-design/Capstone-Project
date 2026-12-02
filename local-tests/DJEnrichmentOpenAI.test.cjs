@@ -680,4 +680,28 @@ for (const grounded of [true,false]) {
 	assert.equal(result.remainingQueued,1);
 }
 
+// Automatic cohorts override manual benchmark IDs and never drain unrelated queued jobs.
+{
+	const ss = setup();
+	properties.set('MA06_PLATFORMS', 'INSTAGRAM');
+	properties.set('MA06_CONTACT_IDS', 'CT-001');
+	const second = [...ss.getSheetByName('Master_Contacts').rows[1]];
+	second[0] = 'CT-002'; second[1] = 'Synthetic DJ Two';
+	ss.getSheetByName('Master_Contacts').rows.push(second);
+	const provider = context.djEnrichmentCreateOpenAIProvider({platforms:['INSTAGRAM']});
+	context.djEnrichmentQueueTargets(ss, context.djEnrichmentReadTargets(ss), [provider], {platforms:['INSTAGRAM']});
+	responses.push({code:200, body:searchBody([], {sources:[]})});
+	const result = context.runDJEnrichmentLive({contactIds:['CT-002']});
+	assert.equal(requests.length, 1);
+	const jobs = ss.getSheetByName('DJ_Enrichment_Jobs').rows.slice(1);
+	assert.equal(jobs.find(r => r[1] === 'CT-001')[5], 'QUEUED');
+	assert.equal(jobs.find(r => r[1] === 'CT-002')[5], 'NOT_FOUND');
+	assert.equal(result.remainingQueued, 0, 'remaining count is for this automatic cohort');
+	assert.equal(properties.get('MA06_CONTACT_IDS'), 'CT-001');
+	context.runDJEnrichmentLive({contactIds:[]});
+	assert.equal(requests.length, 1, 'an empty automatic cohort never expands to all contacts');
+	context.runDJEnrichmentLive({contactIds:['CT-002']});
+	assert.equal(requests.length, 1, 'completed results are not researched on every timer tick');
+}
+
 console.log("DJEnrichmentOpenAI tests passed");

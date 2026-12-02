@@ -16,8 +16,8 @@ function fixture(){
  c.DriveApp={getFileById:()=>pdf};
  const ctx={p,input,output:{},db:t.books.DATABASE,source:t.books.SOURCE};
  c.mosDocumentContext_=()=>ctx;
- c.runMarketingAgent=()=>{paid++;for(let i=1;i<=11;i++)t.master.appendRow(BASE_HEADERS.map(h=>({'Contact ID':'CT-'+i,'Name / DJ Alias':'DJ Name '+i})[h]||''));p.MA_REPORT_PDF_ID=JSON.stringify({state:'IMPORTED'});folder='OUTPUT';};
- c.runDJEnrichmentLive=()=>{const ids=p.MA06_CONTACT_IDS.split(',');batches.push(ids);const sh=ctx.db.getSheetByName('DJ_Enrichment_Jobs')||ctx.db.insertSheet('DJ_Enrichment_Jobs');if(!sh.getLastRow())sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status','Attempt Count']);for(const id of ids)for(const platform of ['INSTAGRAM','WEBSITE'])sh.appendRow([id+'-'+platform,id,'',platform,'openai','PENDING_REVIEW',1]);};
+ c.runMarketingAgent=()=>{paid++;c.createCampaignHistoryStore(t.master);for(let i=1;i<=11;i++)t.master.appendRow(BASE_HEADERS.map(h=>({'Contact ID':'CT-'+i,'Name / DJ Alias':'DJ Name '+i})[h]||''));p.MA_REPORT_PDF_ID=JSON.stringify({state:'IMPORTED'});folder='OUTPUT';};
+ c.runDJEnrichmentLive=()=>{const ids=p.MA06_CONTACT_IDS.split(',');batches.push(ids);const sh=ctx.db.getSheetByName('DJ_Enrichment_Jobs')||ctx.db.insertSheet('DJ_Enrichment_Jobs');if(!sh.getLastRow())sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status','Attempt Count','Created At','Updated At']);for(const id of ids)for(const platform of ['INSTAGRAM','WEBSITE'])sh.appendRow([id+'-'+platform,id,'',platform,'openai','PENDING_REVIEW',1]);};
  c.djEnrichmentReadTargets=()=>t.master.rows.slice(1).map(r=>({contactId:r[0],name:r[1]}));
  c.djEnrichmentIdentity=t=>({usable:!!t.name});
  p.MA06_PLATFORMS='INSTAGRAM,WEBSITE';p.OPENAI_REASONING_EFFORT='low';p.OPENAI_RESEARCH_REASONING_EFFORT='medium';p.MA06_MAX_CONTACTS_PER_RUN='5';
@@ -44,7 +44,7 @@ test('lock timeout is recoverable and resume preserves the import, cohort and ex
 test('changed source PDF is rejected before extraction',()=>{const t=fixture(),id=start(t);t.changePdf();const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.code,'DOCUMENT_CONTENT_CHANGED');assert.equal(t.paid(),0);});
 test('second input document prevents all processing',()=>{const t=fixture();t.ctx.input.getFiles=()=>{let i=0;return{hasNext:()=>i<2,next:()=>{i++;return t.pdf}}};assert.equal(t.c.mosStartDocumentTest().code,'INPUT_REQUIRES_ONLY_SELECTED_PDF');});
 test('changed imported IDs block research without altering data',()=>{const t=fixture(),id=importReport(t);t.master.rows[1][0]='CT-replaced';const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.code,'IMPORTED_COHORT_CHANGED');assert.equal(t.batches.length,0);});
-test('out-of-cohort queued jobs are rejected',()=>{const t=fixture(),id=importReport(t);const sh=t.ctx.db.insertSheet('DJ_Enrichment_Jobs');sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status','Attempt Count']);sh.appendRow(['bad','CT-outside','','INSTAGRAM','openai','QUEUED',0]);assert.equal(t.c.mosAdvanceDocumentTest(id).code,'OUT_OF_COHORT_JOB');assert.equal(t.batches.length,0);});
+test('out-of-cohort queued jobs are rejected',()=>{const t=fixture(),id=importReport(t);const sh=t.ctx.db.insertSheet('DJ_Enrichment_Jobs');sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status','Attempt Count','Created At','Updated At']);sh.appendRow(['bad','CT-outside','','INSTAGRAM','openai','QUEUED',0]);assert.equal(t.c.mosAdvanceDocumentTest(id).code,'OUT_OF_COHORT_JOB');assert.equal(t.batches.length,0);});
 test('interrupted execution pauses rather than blindly retrying',()=>{const t=fixture(),id=start(t);const s=JSON.parse(t.p.MOS_DOCUMENT_RUN);s.lease={id:'old',expiresAt:t.clock.now-1};t.p.MOS_DOCUMENT_RUN=JSON.stringify(s);const result=t.c.mosAdvanceDocumentTest(id);assert.equal(result.run.state,'PAUSED');assert.equal(result.run.code,'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');assert.equal(t.paid(),0);});
 test('existing active lease prevents overlap and resume',()=>{const t=fixture(),id=start(t);const s=JSON.parse(t.p.MOS_DOCUMENT_RUN);s.lease={id:'active',expiresAt:t.clock.now+60000};t.p.MOS_DOCUMENT_RUN=JSON.stringify(s);t.c.mosAdvanceDocumentTest(id);assert.equal(t.c.mosControlDocumentTest('resume').code,'CURRENT_BATCH_STILL_RUNNING');assert.equal(t.paid(),0);});
 test('stalled research pauses after bounded attempts',()=>{const t=fixture(),id=importReport(t);t.c.runDJEnrichmentLive=()=>{};for(let i=0;i<5;i++)t.c.mosAdvanceDocumentTest(id);assert.equal(t.c.mosGetDocumentStatus().run.code,'NO_PROGRESS_REVIEW_REQUIRED');});
@@ -187,7 +187,8 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
     order.push('extract '+documentId);
     const names=documentId==='A'?['Shared DJ','First DJ']:['Shared DJ','Second DJ'];
     const records=names.map(name=>({'Name / DJ Alias':name,'Email Address':name.replace(' ','')+'@example.test',
-      'Report Source ID':documentId,'Campaign / Release':'Release '+documentId}));
+      'Report Source ID':documentId,'Report Source URL':'https://example.test/'+documentId,
+      Rating:'4','Report Generated At':'2026-11-07','Campaign / Release':'Release '+documentId}));
     const sheet=t.addReport(records,undefined,documentId==='A'?123:456);
     c.importReportContactsUnlocked_([sheet.getSheetId()]);
     p['MA_REPORT_'+documentId]=JSON.stringify({state:'IMPORTED',sheetId:sheet.getSheetId()});
@@ -196,7 +197,7 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   const originalResearch=c.runDJEnrichmentLive;
   c.runDJEnrichmentLive=selected=>{
     order.push('research '+c.mosDocumentRead_().documentId);
-    researchBatches.push([...selected]);
+    researchBatches.push([...selected.contactIds]);
     originalResearch();
   };
   c.mosSetDailyPickup(true);c.mosSetDailyPickup(true);
@@ -210,6 +211,9 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.deepEqual(t.master.rows.slice(1,1+oldIds.length).map(r=>r[0]),oldIds);
   assert.equal(t.master.getLastRow(),oldIds.length+4);
   assert.deepEqual(researchBatches.map(ids=>ids.length),[2,1]);
+  const actionable=t.books.DATABASE.getSheetByName('DJ_Actionable_Contacts').getDataRange().getDisplayValues();
+  const status=actionable[0].indexOf('Research Status');
+  assert.ok(actionable.slice(1).some(row=>row[status]==='Research finished'), JSON.stringify(actionable));
   assert.equal(c.mosGetDocumentStatus().run.contactsImported,2);
   assert.equal(c.mosGetDocumentStatus().run.contactsResearched,2);
   assert.equal(t.books.SOURCE.getSheets().length,2);
@@ -249,7 +253,7 @@ test('selected research skips unrelated queued jobs and leaves their processing 
   const jobs=db.getSheetByName('DJ_Enrichment_Jobs');
   jobs.getRange(2,6).setValue('PROCESSING');
   const before=JSON.stringify(jobs.rows.slice(1));
-  t.legacy.run(['CT-1']);
+  t.legacy.run({contactIds:['CT-1']});
   assert.equal(JSON.stringify(jobs.rows.slice(1,3)),before);
   assert.ok(jobs.rows.length>3);
   assert.ok(jobs.rows.slice(3).every(r=>r[1]==='CT-1'&&!['QUEUED','PROCESSING'].includes(r[5])));
