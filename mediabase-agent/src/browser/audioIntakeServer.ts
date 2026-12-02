@@ -9,6 +9,8 @@ import { spawn } from "node:child_process";
 
 import { compareFormState, type ExpectedFormState, type ObservedFormState } from "../submission/formPreflight";
 import { validateAudioFormReview, type AudioFormReview } from "../audio/audioFormPreparation";
+import { MediabasePreviewLengthError, openMediabasePreview, reviewedMediabaseFields, type MediabasePreviewFields } from "./mediabasePreSubmit";
+import { MEDIABASE_FIELD_NAMES } from "./mediabaseReadOnlyInspection";
 
 const { safeEnv } = require("../../../scripts/test-suite.cjs") as {
   safeEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
@@ -98,6 +100,7 @@ export async function startAudioIntake(options: {
   port?: number;
   mbRoot?: string;
   tempRoot?: string;
+  openLivePreview?: (fields: MediabasePreviewFields) => Promise<{ close(): Promise<void> }>;
 } = {}) {
   const mbRoot = options.mbRoot ?? resolve(__dirname, "../..");
   const assets = join(mbRoot, "web/audio-intake");
@@ -106,9 +109,24 @@ export async function startAudioIntake(options: {
   const pending = new Set<Promise<void>>();
   const temporaryDirectories = new Set<string>();
   let closing = false;
-  const previews = new Map<string, { plan: ExpectedFormState; expires: number }>();
+  let currentPreviewId: string | undefined;
+  let openingLivePreview = false;
+  let livePreview: { close(): Promise<void> } | undefined;
+  let livePreviewClosing: Promise<void> | undefined;
+  const previews = new Map<string, { plan: ExpectedFormState; expires: number; verified: boolean }>();
+
+  const closeLivePreview = async () => {
+    if (livePreview && !livePreviewClosing) {
+      livePreviewClosing = livePreview.close().then(() => { livePreview = undefined; })
+        .finally(() => { livePreviewClosing = undefined; });
+    }
+    await livePreviewClosing;
+  };
   const expiryTimer = setInterval(() => {
     for (const [id, item] of previews) if (item.expires < Date.now()) previews.delete(id);
+    if (!currentPreviewId || !previews.get(currentPreviewId)?.verified) {
+      void closeLivePreview().catch(() => undefined);
+    }
   }, 60_000);
   expiryTimer.unref();
 
@@ -156,33 +174,77 @@ export async function startAudioIntake(options: {
       return;
     }
 
-    if (req.method === "POST" && path === "/api/verify-form") {
+    if (req.method === "POST" && (path === "/api/verify-form" || path === "/api/preview-live-form")) {
       if (req.headers.origin !== origin || req.headers["x-intake-token"] !== token ||
           req.headers["sec-fetch-site"] === "cross-site") {
         return json(res, 403, { error: "SESSION_REQUIRED" });
       }
+
+      const isLivePreview = path === "/api/preview-live-form";
+      let body: { previewId?: unknown; observed?: unknown };
       try {
+        if (isLivePreview && !/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"] ?? "")) throw Error();
         let size = 0;
+        const maxSize = isLivePreview ? 1024 : 64 * 1024;
         const chunks: Buffer[] = [];
         for await (const chunk of req) {
           size += chunk.length;
-          if (size > 64 * 1024) return json(res, 413, { error: "OBSERVATION_TOO_LARGE" });
+          if (size > maxSize) return json(res, 413, { error: isLivePreview ? "INVALID_LIVE_PREVIEW_REQUEST" : "OBSERVATION_TOO_LARGE" });
           chunks.push(Buffer.from(chunk));
         }
-        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        const saved = previews.get(body.previewId);
-        if (!saved || saved.expires < Date.now()) {
-          return json(res, 409, { error: "PREVIEW_EXPIRED_PREPARE_AGAIN" });
+        body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (!body || typeof body.previewId !== "string" ||
+            (isLivePreview && Object.keys(body).length !== 1)) throw Error();
+      } catch {
+        return json(res, 400, { error: isLivePreview ? "INVALID_LIVE_PREVIEW_REQUEST" : "INVALID_FORM_OBSERVATION" });
+      }
+
+      const previewId = body.previewId as string;
+      const saved = previews.get(previewId);
+      if (!saved || saved.expires < Date.now() || (isLivePreview && previewId !== currentPreviewId)) {
+        return json(res, 409, { error: "PREVIEW_EXPIRED_PREPARE_AGAIN" });
+      }
+
+      if (isLivePreview) {
+        if (!saved.verified) return json(res, 409, { error: "LOCAL_FORM_VERIFICATION_REQUIRED" });
+        if (busy || openingLivePreview) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
+        openingLivePreview = true;
+        try {
+          await closeLivePreview();
+          if (closing || !saved.verified || saved.expires < Date.now()) {
+            return json(res, 409, { error: "PREVIEW_EXPIRED_PREPARE_AGAIN" });
+          }
+          const openLivePreview = options.openLivePreview ?? openMediabasePreview;
+          livePreview = await openLivePreview(reviewedMediabaseFields(saved.plan));
+          if (closing || !saved.verified || saved.expires < Date.now()) {
+            await closeLivePreview();
+            return json(res, 409, { error: "PREVIEW_EXPIRED_PREPARE_AGAIN" });
+          }
+          return json(res, 200, { verified: true });
+        } catch (error) {
+          if (error instanceof MediabasePreviewLengthError && Object.hasOwn(MEDIABASE_FIELD_NAMES, error.field)) {
+            return json(res, 422, { error: "LIVE_TEXT_TOO_LONG", field: MEDIABASE_FIELD_NAMES[error.field] });
+          }
+          return json(res, 502, { error: "LIVE_FORM_UNAVAILABLE" });
+        } finally {
+          openingLivePreview = false;
         }
+      }
+
+      saved.verified = false;
+      try {
         const observed = body.observed as ObservedFormState;
         const failures = compareFormState(saved.plan, observed);
+        saved.verified = failures.length === 0;
+        if (!saved.verified && previewId === currentPreviewId) await closeLivePreview();
         return json(res, 200, {
-          verified: failures.length === 0,
+          verified: saved.verified,
           failures,
           submissionAttempts: 0,
           readyForSubmission: false
         });
       } catch {
+        if (previewId === currentPreviewId) await closeLivePreview().catch(() => undefined);
         return json(res, 400, { error: "INVALID_FORM_OBSERVATION" });
       }
     }
@@ -232,6 +294,7 @@ export async function startAudioIntake(options: {
         sessionBytes + input.size > INTAKE_LIMITS.maxSessionBytes) {
       return json(res, 413, { error: "SESSION_LIMIT_RESTART_REQUIRED" });
     }
+    if (review && openingLivePreview) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
 
     busy = true;
     fileCount++;
@@ -240,6 +303,10 @@ export async function startAudioIntake(options: {
     let directory = "";
     let responseCode = 200, responseValue: unknown;
     try {
+      if (review) {
+        currentPreviewId = undefined;
+        await closeLivePreview();
+      }
       directory = await fs.mkdtemp(
         join(options.tempRoot ?? tmpdir(), "mos-intake-copy-")
       );
@@ -279,8 +346,10 @@ export async function startAudioIntake(options: {
           if (previews.size >= 100) previews.delete(previews.keys().next().value!);
           previews.set(prepared.previewId, {
             plan: structuredClone(prepared.plan),
-            expires: Date.now() + 15 * 60 * 1000
+            expires: Date.now() + 15 * 60 * 1000,
+            verified: false
           });
+          currentPreviewId = prepared.previewId;
         }
       }
       responseValue = review ? result : {
@@ -352,6 +421,7 @@ export async function startAudioIntake(options: {
         server.closeIdleConnections();
         await Promise.allSettled([...pending]);
         await closed;
+        await closeLivePreview();
         for (const directory of temporaryDirectories) {
           await fs.rm(directory, { recursive: true, force: true });
         }

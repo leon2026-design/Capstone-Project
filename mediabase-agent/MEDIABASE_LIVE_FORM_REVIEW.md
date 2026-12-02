@@ -137,10 +137,17 @@ is supplied. From `mediabase-agent`:
 node --import tsx scripts/smokeMediabasePreSubmit.ts --check-public-form
 ```
 
-On December 2, 2026 at 5:59 p.m. Eastern, the public form returned HTTP 200.
-Eight text fields, the Remember Me group and four declaration groups matched
-their expected values. The guard permitted one GET and blocked 17 other
+On December 2, 2026 at 6:10 p.m. Eastern, the public form returned HTTP 200.
+All 17 mapped text controls, the Remember Me group and four declaration groups
+matched their expected values. The guard permitted one GET and blocked 17 other
 requests. Observed write attempts, selected audio files and submit events were
 all zero. This check confirms field mapping and value readback with site scripts
 disabled. Interactive validation, uploads, receipts and server acceptance
 remain untested.
+
+In the local audio intake, **Preview on live Mediabase** applies the same check
+to the current recording after local form verification. The guarded Chromium
+window displays the reviewed metadata in the public form. The reviewer name
+stays in the local approval record. Close the window when the visual check is
+finished. If Playwright Chromium is missing, run `npx playwright install chromium`
+from `mediabase-agent` before starting the intake.

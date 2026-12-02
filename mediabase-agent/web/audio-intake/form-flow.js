@@ -82,6 +82,8 @@
     }
     const heading = document.getElementById('prepared-heading');
     if (heading) heading.hidden = true;
+    const liveControls = document.getElementById('live-form-controls');
+    if (liveControls) liveControls.hidden = true;
   }
 
   function selectionChanged(next) {
@@ -230,6 +232,18 @@
     frame.title = 'Prepared local Mediabase form';
     frame.setAttribute('sandbox', 'allow-same-origin');
     frame.hidden = true;
+
+    const liveControls = add(panel, 'div');
+    liveControls.id = 'live-form-controls';
+    liveControls.hidden = true;
+    const liveButton = add(liveControls, 'button', 'Preview on live Mediabase');
+    liveButton.type = 'button';
+    liveButton.id = 'preview-live-form';
+    liveButton.addEventListener('click', previewLiveForm);
+    add(liveControls, 'p', 'Opens the real form in a separate browser for review with submission disabled and the audio field empty.');
+    const liveStatus = add(liveControls, 'p');
+    liveStatus.id = 'live-form-status';
+    liveStatus.setAttribute('role', 'status');
 
     form.addEventListener('input', event => {
       resetPreview();
@@ -386,6 +400,7 @@
       prepared = { ...result, verification: check };
       frame.hidden = false;
       document.getElementById('prepared-heading').hidden = false;
+      document.getElementById('live-form-controls').hidden = false;
       message.textContent =
         'Local form filled and independently checked, including the attached audio hash. Nothing submitted. Audio tags are unchanged; production readiness is not approved.';
       frame.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -394,6 +409,37 @@
       message.textContent = error.message || 'Local preparation failed.';
     } finally {
       config.setBusy(false);
+    }
+  }
+
+  async function previewLiveForm() {
+    if (!prepared || config.isBusy()) return;
+    const button = document.getElementById('preview-live-form');
+    const status = document.getElementById('live-form-status');
+    config.setBusy(true);
+    button.disabled = true;
+    status.textContent = 'Opening the live Mediabase form…';
+    try {
+      const response = await fetch('/api/preview-live-form', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Intake-Token': config.token },
+        body: JSON.stringify({ previewId: prepared.previewId })
+      });
+      const result = await response.json();
+      if (!response.ok || result.verified !== true) {
+        if (result.error === 'LIVE_TEXT_TOO_LONG') {
+          const label = labels.find(([name]) => name === result.field)?.[1] || 'A reviewed field';
+          throw Error(label + ' is too long for Mediabase. Shorten it in the review, then verify and preview again.');
+        }
+        const code = result.error || 'LIVE_PREVIEW_UNAVAILABLE';
+        throw Error('Live preview could not open: ' + code + '. Review the local form or prepare it again.');
+      }
+      status.textContent = 'The live form opened and the reviewed values were checked. Close the preview window when finished.';
+    } catch (error) {
+      status.textContent = error.message || 'Live preview could not open.';
+    } finally {
+      config.setBusy(false);
+      button.disabled = false;
     }
   }
 
