@@ -35,7 +35,7 @@ function mosSetDailyPickup(enabled) {
       mosDocumentContext_();
       let clock = p.getProperty(MOS_PICKUP.clock);
       if (!clock || !ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === clock)) {
-        clock = ScriptApp.newTrigger(MOS_PICKUP.daily).timeBased().atHour(18).nearMinute(0)
+        clock = ScriptApp.newTrigger(MOS_PICKUP.daily).timeBased().atHour(16).nearMinute(0)
           .everyDays(1).inTimezone('America/New_York').create().getUniqueId();
         p.setProperty(MOS_PICKUP.clock, clock);
       }
