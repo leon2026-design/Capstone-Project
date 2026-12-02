@@ -23,6 +23,28 @@
 <p>A passing result means the existing-tag technical roundtrip passed. The review step can use confirmed values to fill a local mock form. It never submits, certifies Tag Editor compatibility, or establishes production readiness.</p>
 </section>
 
+<section aria-label="Submitter setup">
+<details id="submitter-setup">
+<summary>Submitter setup</summary>
+<p>Save defaults in this browser for future recording reviews. You can edit them for each recording.</p>
+<form id="submitter-profile">
+<div class="review-fields">
+<label>Submitter name<input name="submitterName" maxlength="120"></label>
+<label>Company<input name="company" maxlength="120"></label>
+<label>Phone<input name="phone" type="tel" maxlength="50"></label>
+<label>Label<input name="label" maxlength="50"></label>
+<label>Submitter email<input name="email" type="email" maxlength="254"></label>
+<label>Reviewed by<input name="reviewerName" maxlength="120"></label>
+</div>
+<div class="controls">
+<button type="submit">Save defaults</button>
+<button type="button" id="clear-submitter">Clear saved defaults</button>
+</div>
+<p id="submitter-profile-status" role="status"></p>
+</form>
+</details>
+</section>
+
 <section id="selection">
 <h2>Select audio</h2>
 <p>Choose files or a folder, or drop them below. Nested MP3/WAV files are included. Up to 1,000 files and 8 GiB per session; individual files over 256 MiB are marked blocked.</p>

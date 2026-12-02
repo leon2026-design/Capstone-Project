@@ -247,6 +247,79 @@ test('folder to reviewed form attaches the selected file, never submits and inva
   await expect(form.locator('[name=confirmMetadata]')).not.toBeChecked();
 });
 
+test('saved submitter defaults prefill a review after reload and can be cleared', async ({ page }) => {
+  await page.goto(app.origin);
+  const setup = page.locator('#submitter-profile');
+  const defaults = {
+    submitterName: 'Fictional Submitter',
+    company: 'Example Studio',
+    phone: '555-0104',
+    label: 'Example Records',
+    email: 'fiction@example.test',
+    reviewerName: 'Fictional Reviewer'
+  };
+  await page.getByText('Submitter setup', { exact: true }).click();
+  for (const [name, value] of Object.entries(defaults)) {
+    await setup.locator(`[name=${name}]`).fill(value);
+  }
+  await setup.getByRole('button', { name: 'Save defaults' }).click();
+  await expect(setup.getByRole('status')).toContainText('Defaults saved');
+
+  const source = join(directory, 'song.mp3');
+  await fs.writeFile(source, buildMp3(tags));
+  const openReview = async () => {
+    await page.locator('#files').setInputFiles(source);
+    await page.getByRole('button', { name: 'Inspect selected audio' }).click();
+    await page.getByRole('button', { name: 'Review & fill form', exact: true }).click();
+  };
+
+  await page.reload();
+  await openReview();
+  const form = page.locator('#audio-review');
+  for (const [name, value] of Object.entries(defaults)) {
+    await expect(form.locator(`[name=${name}]`)).toHaveValue(value);
+  }
+  await expect(form.locator('[name=confirmMetadata]')).not.toBeChecked();
+  await expect(form.locator('[name=confirmAudio]')).not.toBeChecked();
+  await expect(form.locator('[name=independentLabelDeclaration]')).toHaveValue('');
+  await form.locator('[name=label]').fill('One Release Label');
+  await page.reload();
+  await openReview();
+  await expect(form.locator('[name=label]')).toHaveValue(defaults.label);
+
+  await page.getByText('Submitter setup', { exact: true }).click();
+  await setup.getByRole('button', { name: 'Clear saved defaults' }).click();
+  await expect(setup.getByRole('status')).toContainText('Saved defaults cleared');
+  await page.reload();
+  await openReview();
+  await expect(form.locator('[name=label]')).toHaveValue('');
+  await expect(form.locator('[name=email]')).toHaveValue('');
+});
+
+test('only explicit release dates prefill, including when recording date also exists', async ({ page }) => {
+  await page.goto(app.origin);
+  const dateFrame = (id: string, value: string) =>
+    buildId3Frame(id, Buffer.concat([Buffer.from([0]), Buffer.from(value)]), 4);
+  const recordingDate = dateFrame('TDRC', '2026-01-03');
+  const releaseDate = dateFrame('TDRL', '2026-02-04');
+  const variants = [
+    { filename: '1-recording-date.mp3', frames: [recordingDate], expected: '' },
+    { filename: '2-release-date.mp3', frames: [recordingDate, releaseDate], expected: '02/04/2026' }
+  ];
+  await page.locator('#files').setInputFiles(variants.map(variant => ({
+    name: variant.filename,
+    mimeType: 'audio/mpeg',
+    buffer: Buffer.concat([buildId3Tag(tags, 4, variant.frames), buildMp3()])
+  })));
+  await page.getByRole('button', { name: 'Inspect selected audio' }).click();
+  await expect(page.locator('#progress')).toContainText('Complete: 2 of 2');
+  for (const variant of variants) {
+    await page.getByRole('row').filter({ hasText: variant.filename })
+      .getByRole('button', { name: 'Review & fill form', exact: true }).click();
+    await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue(variant.expected);
+  }
+});
+
 test('versions sharing an ISRC retain separate recording identities', async () => {
   const ids: string[] = [];
 

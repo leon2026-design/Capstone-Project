@@ -19,7 +19,53 @@
 
   let config, files = new Map(), active = null, prepared = null;
   let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
+  const profileKey = 'mos.mediabase.submitter-profile.v1';
+  const commonFields = ['submitterName', 'email', 'company', 'phone', 'reviewerName'];
+  let savedProfile = null;
   const get = name => form.elements.namedItem(name);
+
+  function connectSubmitterProfile() {
+    const setup = document.getElementById('submitter-profile');
+    const status = document.getElementById('submitter-profile-status');
+    const fields = [...commonFields, 'label'].map(name => setup.elements.namedItem(name));
+    try {
+      const stored = JSON.parse(localStorage.getItem(profileKey));
+      if (stored && typeof stored === 'object') {
+        savedProfile = {};
+        for (const input of fields) {
+          const value = stored[input.name];
+          if (typeof value === 'string' && value.length <= input.maxLength) {
+            input.value = savedProfile[input.name] = value;
+          }
+        }
+      }
+    } catch {
+      status.textContent = 'Saved defaults could not be loaded. You can enter them again.';
+    }
+
+    setup.addEventListener('submit', event => {
+      event.preventDefault();
+      const profile = Object.fromEntries(fields.map(input => [input.name, input.value.trim()]));
+      try {
+        localStorage.setItem(profileKey, JSON.stringify(profile));
+        savedProfile = profile;
+        status.textContent = 'Defaults saved for the next recording you open.';
+      } catch {
+        status.textContent = 'This browser could not save your defaults.';
+      }
+    });
+    document.getElementById('clear-submitter').addEventListener('click', () => {
+      try {
+        localStorage.removeItem(profileKey);
+        savedProfile = null;
+        common = {};
+        setup.reset();
+        status.textContent = 'Saved defaults cleared.';
+      } catch {
+        status.textContent = 'This browser could not clear your defaults.';
+      }
+    });
+  }
 
   function add(parent, tag, text) {
     const node = document.createElement(tag);
@@ -108,14 +154,14 @@
     inputs.className = 'review-fields';
 
     const initial = {
-      ...common,
+      ...(savedProfile || common),
       artist: m.artist || '',
       title: m.title || '',
       version: m.embeddedVersion || m.titleVersionHint || '',
       isrc: m.isrc || '',
       albumTitle: m.album || '',
-      officialReleaseDate: /^\d{4}-\d{2}-\d{2}$/.test(m.date || '')
-        ? m.date.slice(5, 7) + '/' + m.date.slice(8, 10) + '/' + m.date.slice(0, 4)
+      officialReleaseDate: /^\d{4}-\d{2}-\d{2}$/.test(m.releaseDate || '')
+        ? m.releaseDate.slice(5, 7) + '/' + m.releaseDate.slice(8, 10) + '/' + m.releaseDate.slice(0, 4)
         : ''
     };
 
@@ -191,9 +237,7 @@
         get('confirmMetadata').checked = false;
         get('confirmAudio').checked = false;
       }
-      for (const name of ['submitterName', 'email', 'company', 'phone', 'reviewerName']) {
-        common[name] = get(name).value;
-      }
+      if (!savedProfile) for (const name of commonFields) common[name] = get(name).value;
       refreshControls();
     });
 
@@ -356,6 +400,7 @@
   function connect(options) {
     config = options;
     panel = document.getElementById('form-workflow');
+    connectSubmitterProfile();
   }
 
   window.AudioFormFlow = {

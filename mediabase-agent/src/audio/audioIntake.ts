@@ -15,6 +15,7 @@ export async function inspectIntakeCopy(file: string) {
     embeddedVersion: m.version,
     titleVersionHint: reviewedVersionFromTitle(m.title ?? ""),
     year: m.year ?? null, genre: m.genre ?? null, date: m.date ?? null,
+    releaseDate: m.releaseDate ?? null,
     missing: ["artist", "title", "isrc"].filter(field => !m[field as "artist" | "title" | "isrc"])
   };
   if (!m.extensionMatchesFormat) return {

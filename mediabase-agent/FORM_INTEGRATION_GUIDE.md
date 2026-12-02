@@ -5,7 +5,7 @@ Baseline: a7dfc588554f9b7495a7c3f58e87bf1d6c766586.
 ## Workflow
 
 1. Run npm run audio:intake from mediabase-agent.
-2. Select/drop a folder and inspect it.
+2. Open **Submitter setup** to save defaults for this browser. Then select or drop a folder and inspect it.
 3. Choose Review & fill form beside a passing file.
 4. Review prefilled metadata, supply required gaps and choose declarations explicitly.
 5. Confirm the metadata and exact audio/version.
@@ -27,15 +27,18 @@ SubmissionCoordinator.submit/processQueue methods are not called.
   This is not an MB-11 sponsor-approved prepared artifact.
 - Existing compatibility blockers and identity/version tag conflicts still
   block attachment. Explicit review does not bypass them.
-- Full embedded release dates may prefill. A year alone is not converted into
-  a release date. Required missing information needs reviewed input.
+- Full dates from explicit release-date tags may prefill. A year or recording
+  date leaves the official release date blank for reviewed input.
 - OpenAI research and Orchard import are not automatically invoked by this UI.
   No paid APIs, Google writes, production requests or submissions are introduced.
 - Review is for local form preparation, not authorization to submit. Reviewer
   names are self-reported. Durable MB-08 audit-history integration is not included.
 - Each file/byte identity has its own recording ID; ISRC reuse never merges files.
 - Editing values invalidates the visible prepared form and confirmation boxes.
-- Contact details are reused only within the current browser page/session.
+- Submitter name, company, phone, label, email, and reviewer can be explicitly
+  saved as editable defaults. The local browser stores them for this intake
+  address. Use **Clear saved defaults** to remove them on a shared computer.
+  Per-record edits and declarations do not replace the saved defaults.
 - JSON reports can contain the form snapshot and contact information.
   Store them privately and download results before leaving.
 - Server snapshots are held in memory, capped at 100 and expire after 15 minutes,
