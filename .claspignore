@@ -4,3 +4,4 @@
 mediabase-agent/**
 local-tests/**
 test-results/**
+test-console/**
