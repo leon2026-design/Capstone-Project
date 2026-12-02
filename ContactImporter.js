@@ -79,27 +79,134 @@ function readContactFromRow(fields, row) {
   };
 }
 
+function contactImportNameLocationMatch(person, candidate) {
+  const normalize = value => contactMatchNormalizeText(value);
+
+  const same = (a, b) =>
+    !!normalize(a) && normalize(a) === normalize(b);
+
+  const country = value => {
+    const text = normalize(value);
+
+    const aliases = {
+      "us": "united states",
+      "usa": "united states",
+      "u.s.": "united states",
+      "u.s.a.": "united states",
+      "united states of america": "united states",
+      "uk": "united kingdom",
+      "u.k.": "united kingdom"
+    };
+
+    return aliases[text] || text;
+  };
+
+  // All three fields must be present and match.
+  if (
+    !same(
+      person["Name / DJ Alias"],
+      candidate["Name / DJ Alias"]
+    ) ||
+    !same(person.City, candidate.City) ||
+    !country(person.Country) ||
+    country(person.Country) !== country(candidate.Country)
+  ) {
+    return false;
+  }
+
+  // If both reports provide a region, conflicting regions block the match.
+  const oldRegion = normalize(person["State / Region"]);
+  const newRegion = normalize(candidate["State / Region"]);
+
+  if (oldRegion && newRegion && oldRegion !== newRegion) {
+    return false;
+  }
+
+  // Location must not override conflicting contact details.
+  if (
+    normalize(person.Email) &&
+    normalize(candidate.Email) &&
+    !contactMatchHasSharedValue(person.Email, candidate.Email)
+  ) {
+    return false;
+  }
+
+  if (
+    normalize(person.Phone) &&
+    normalize(candidate.Phone) &&
+    !contactMatchHasSharedPhone(person.Phone, candidate.Phone)
+  ) {
+    return false;
+  }
+
+  const savedSocials = joinUniqueLines([
+    person["Social Accounts"],
+    ...(person.verifiedSocialProfiles || [])
+      .map(profile => profile.profileUrl)
+  ]);
+
+  if (
+    normalize(savedSocials) &&
+    normalize(candidate["Social Accounts"]) &&
+    !contactMatchHasSharedSocial(
+      savedSocials,
+      candidate["Social Accounts"]
+    )
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
 function findContactMatch(contacts, candidate) {
   const exactMatches = [];
   const possibleMatches = [];
+  const reasons = new Map();
 
   for (const person of contacts) {
     const result = contactMatchClassify(person, candidate);
 
+    // New rule: exact name + city + country, without conflicts.
+    if (
+      contactImportNameLocationMatch(person, candidate) &&
+      !(result.conflictingFields || []).length
+    ) {
+      exactMatches.push(person);
+      reasons.set(person, "EXACT_NAME_CITY_COUNTRY");
+      continue;
+    }
+
+    // Preserve the existing email and verified-social matching.
     if (result.status === "EXACT_MATCH") {
       const emailMatch = result.matchingFields.includes("Email");
-      const sharedOfficeEmail = emailMatch &&
-        contactMatchHasSharedOfficeEmail(person.Email, candidate.Email);
+
+      const sharedOfficeEmail =
+        emailMatch &&
+        contactMatchHasSharedOfficeEmail(
+          person.Email,
+          candidate.Email
+        );
+
       const verifiedSocial = (person.verifiedSocialProfiles || [])
-        .map(profile => profile.profileUrl).join("\n");
-      const safeSocial = contactMatchHasSharedSocial(verifiedSocial, candidate["Social Accounts"]) &&
+        .map(profile => profile.profileUrl)
+        .join("\n");
+
+      const safeSocial =
+        contactMatchHasSharedSocial(
+          verifiedSocial,
+          candidate["Social Accounts"]
+        ) &&
         !(person.Email && candidate.Email && !emailMatch);
-      if ((emailMatch && !sharedOfficeEmail) || safeSocial) exactMatches.push(person);
-      else possibleMatches.push(person);
+
+      if ((emailMatch && !sharedOfficeEmail) || safeSocial) {
+        exactMatches.push(person);
+      } else {
+        possibleMatches.push(person);
+      }
     } else if (result.status === "POSSIBLE_MATCH") {
       possibleMatches.push(person);
     } else if (result.status === "NO_MATCH") {
-      // Keep the old review rule for a name alone or two unnamed station records.
       const sameName = contactMatchHasSharedValue(
         person["Name / DJ Alias"],
         candidate["Name / DJ Alias"]
@@ -117,16 +224,24 @@ function findContactMatch(contacts, candidate) {
         possibleMatches.push(person);
       }
     } else {
-      throw new Error("Unexpected match status: " + result.status);
+      throw new Error(
+        "Unexpected match status: " + result.status
+      );
     }
   }
 
-  // Only link automatically when exactly one person fits and nobody else might.
+  // Only link when exactly one person fits and no other person is plausible.
   if (exactMatches.length === 1 && possibleMatches.length === 0) {
-    return { person: exactMatches[0] };
+    return {
+      person: exactMatches[0],
+      reason:
+        reasons.get(exactMatches[0]) ||
+        "EXISTING_IDENTITY_RULES"
+    };
   }
 
   const review = exactMatches.concat(possibleMatches);
+
   return review.length > 0 ? { review } : {};
 }
 
@@ -259,6 +374,12 @@ function importReportContactsUnlocked_(reportTabIds) {
         const recovered = contacts.find(person => person["Contact ID"] === "CT-" + key);
         const match = recovered ? {person: recovered} :
           identity ? findContactMatch(contacts,candidate) : {review:[]};
+          if (match.person && match.reason) {
+            detail = JSON.stringify({
+              ...JSON.parse(observation),
+              matchingRule: match.reason
+            });
+          }
         if (match.review) {
           outcome = "Review identity"; stats.review++;
           related = match.review.map(p=>p["Contact ID"]).join(", ");

@@ -2,6 +2,42 @@
 const assert = require('node:assert/strict');
 const {BASE_HEADERS, setup, sourceRecord} = require('./support/marketingFixture.cjs');
 
+test('scheduled PDF-to-contact-to-research workflow resumes without manual IDs or duplicate searches', () => {
+  const t = integration();
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  for (const file of ['DJEnrichment.js', 'DJEnrichmentOpenAIProvider.js', 'DJEnrichmentLive.js', 'MarketingAutomation.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), t.context);
+  }
+  Object.assign(t.properties, {MARKETING_AUTOMATION_ENABLED:'true', MA06_PLATFORMS:'INSTAGRAM,TIKTOK',
+    OPENAI_API_KEY:'LOCAL_ONLY', OPENAI_RESEARCH_MODEL:'test-model', MA06_CONTACT_IDS:'obsolete-test-contact'});
+  const extract = t.context.UrlFetchApp.fetch;
+  let searches = 0;
+  t.context.UrlFetchApp.fetch = (url, options) => {
+    if (!url.startsWith('https://api.openai.com/')) return extract(url, options);
+    searches++;
+    return {getResponseCode: () => 200, getContentText: () => JSON.stringify({status:'completed',
+      usage:{input_tokens:100,output_tokens:20}, output:[
+        {type:'web_search_call',status:'completed',action:{type:'search',query:'Synthetic DJ',sources:[]}},
+        {type:'message',content:[{type:'output_text',text:JSON.stringify({identity_pages:[],candidates:[]})}]}
+      ]})};
+  };
+  const file = t.upload('AUTOMATED', [sourceRecord({'Name / DJ Alias':'Synthetic DJ'})]);
+  assert.equal(t.context.runMarketingAutomation().phase, 'REPORTS');
+  assert.equal(file.folder, 'OUTPUT'); assert.equal(t.master.getLastRow(), 2);
+  assert.equal(t.context.runMarketingAutomation().phase, 'RESEARCH');
+  assert.equal(searches, 1);
+  const row = t.actionable()[0];
+  assert.match(row['Research Status'], /INSTAGRAM: NOT_FOUND/);
+  assert.match(row['Research Status'], /TIKTOK: NOT_FOUND/);
+  assert.equal(row['Suggested Profiles (Unverified)'], '');
+  assert.equal(t.history().length, 1);
+  t.context.runMarketingAutomation(); t.context.runMarketingAutomation();
+  assert.equal(t.calls.length, 1, 'the processed PDF is not sent again');
+  assert.equal(searches, 1, 'the completed contact research is not sent again');
+  assert.equal(t.master.getLastRow(), 2); assert.equal(t.history().length, 1);
+  assert.equal(t.properties.MA06_CONTACT_IDS, 'obsolete-test-contact');
+});
+
 function integration() {
   const t = setup(['DJIdentityResolver.js', 'DJIdentityReview.js', 'DJSocialProfileStore.js',
     'DJEngagementLinker.js', 'DJFollowUpQueue.js', 'apiInventory.js', 'ImportIntegration.js',

@@ -1248,7 +1248,8 @@ function djEnrichmentProcessQueued(ss, providers, options) {
 	};
 	const jobs = djEnrichmentReadTable(
 		ss, DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS
-	).rows.filter(row => row[5] === "QUEUED");
+	).rows.filter(row => row[5] === "QUEUED" &&
+		(!Array.isArray(opts.jobIds) || opts.jobIds.includes(row[0])));
 	const results = [];
 	let requests = 0;
 
