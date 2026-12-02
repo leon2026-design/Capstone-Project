@@ -2,6 +2,44 @@
 const assert = require('node:assert/strict');
 const {BASE_HEADERS, setup, sourceRecord} = require('./support/marketingFixture.cjs');
 
+test('scheduled PDF-to-contact-to-research workflow resumes without manual IDs or duplicate searches', () => {
+  const t = integration();
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  for (const file of ['DJEnrichment.js', 'DJEnrichmentOpenAIProvider.js', 'DJEnrichmentLive.js', 'MarketingAutomation.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), t.context);
+  }
+  Object.assign(t.properties, {MARKETING_AUTOMATION_ENABLED:'true', MA06_PLATFORMS:'INSTAGRAM,TIKTOK',
+    OPENAI_API_KEY:'LOCAL_ONLY', OPENAI_RESEARCH_MODEL:'test-model', MA06_CONTACT_IDS:'obsolete-test-contact'});
+  const extract = t.context.UrlFetchApp.fetch;
+  let searches = 0;
+  t.context.UrlFetchApp.fetch = (url, options) => {
+    if (!url.startsWith('https://api.openai.com/')) return extract(url, options);
+    searches++;
+    return {getResponseCode: () => 200, getContentText: () => JSON.stringify({status:'completed',
+      usage:{input_tokens:100,output_tokens:20}, output:[
+        {type:'web_search_call',status:'completed',action:{type:'search',query:'Synthetic DJ',sources:[]}},
+        {type:'message',content:[{type:'output_text',text:JSON.stringify({identity_pages:[],candidates:[]})}]}
+      ]})};
+  };
+  const file = t.upload('AUTOMATED', [sourceRecord({'Name / DJ Alias':'Synthetic DJ'})]);
+  assert.equal(t.context.runMarketingAutomation().phase, 'REPORTS');
+  assert.equal(file.folder, 'OUTPUT'); assert.equal(t.master.getLastRow(), 2);
+  assert.equal(t.context.runMarketingAutomation().phase, 'RESEARCH');
+  assert.equal(searches, 1);
+  const row = t.actionable()[0];
+  assert.equal(row['Research Status'], 'Research finished');
+  const note=t.books.DATABASE.getSheetByName('DJ_Actionable_Contacts').getRange(2,10).getNote();
+  assert.match(note, /INSTAGRAM: NOT_FOUND/);
+  assert.match(note, /TIKTOK: NOT_FOUND/);
+  assert.equal(row['Social Accounts'], '');
+  assert.equal(t.history().length, 1);
+  t.context.runMarketingAutomation(); t.context.runMarketingAutomation();
+  assert.equal(t.calls.length, 1, 'the processed PDF is not sent again');
+  assert.equal(searches, 1, 'the completed contact research is not sent again');
+  assert.equal(t.master.getLastRow(), 2); assert.equal(t.history().length, 1);
+  assert.equal(t.properties.MA06_CONTACT_IDS, 'obsolete-test-contact');
+});
+
 function integration() {
   const t = setup(['DJIdentityResolver.js', 'DJIdentityReview.js', 'DJSocialProfileStore.js',
     'DJEngagementLinker.js', 'DJFollowUpQueue.js', 'apiInventory.js', 'ImportIntegration.js',
@@ -108,8 +146,8 @@ test('one entry point completes mixed report ingestion, identity review, output,
   const rows = t.actionable();
   assert.equal(rows.length, 5);
   assert.equal(rows.find(row => row['DJ Name'] === 'Known DJ')['Contact ID'], 'KNOWN');
-  assert.equal(rows.find(row => row['DJ Name'] === 'Known DJ')['Contact Status'], 'VERIFIED');
-  assert.equal(rows.find(row => row['DJ Name'] === 'New DJ')['Contact Status'], 'UNVERIFIED');
+  assert.equal(rows.find(row => row['DJ Name'] === 'Known DJ')['Research Status'], 'Research not configured');
+  assert.equal(rows.find(row => row['DJ Name'] === 'New DJ')['Research Status'], 'Research not configured');
   assert.equal(rows.find(row => row['DJ Name'] === 'Low Rating DJ')['Suggested Follow-Up'], 'THANK_YOU_DOWNLOAD');
   const support = rows.find(row => row['DJ Name'] === 'Support DJ');
   assert.equal(support['Suggested Follow-Up'], 'RESPOND_TO_FEEDBACK');
@@ -191,7 +229,7 @@ test('verified X, YouTube and Facebook profiles appear in actionable contacts wi
     assert.ok(updated['Social Accounts'].includes(url));
   }
   assert.ok(!updated['Social Accounts'].includes('unconfirmed_dj'));
-  assert.equal(updated['Contact Status'], 'VERIFIED');
+  assert.equal(updated['Research Status'], 'Research not configured');
   assert.equal(JSON.stringify(t.history()), history);
   t.context.marketingRefreshActionable_(db, t.books.SOURCE);
   assert.equal(t.actionable()[0]['Social Accounts'], updated['Social Accounts'], 'refresh is idempotent');

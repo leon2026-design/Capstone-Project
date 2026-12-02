@@ -11,7 +11,7 @@ const MOS_DEFAULTS = Object.freeze({
   MOS_PAID_EXPERIMENTS_ENABLED: 'false', MOS_MEDIABASE_SUBMISSION_ENABLED: 'false',
   MARKETING_EXTRACTION_PROVIDER: 'openai', OPENAI_EXTRACTION_MODEL: 'gpt-6-luna',
   OPENAI_REASONING_EFFORT: 'low', OPENAI_RESEARCH_MODEL: 'gpt-6-luna',
-  OPENAI_RESEARCH_REASONING_EFFORT: 'low', MA06_MAX_CONTACTS_PER_RUN: '3',
+  OPENAI_RESEARCH_REASONING_EFFORT: 'medium', MA06_MAX_CONTACTS_PER_RUN: '3',
   MA06_TIME_BUDGET_SECONDS: '210', MA06_MAX_PAGE_FETCHES: '4',
   OPENAI_RESEARCH_TIMEOUT_SECONDS: '90'
 });
@@ -54,7 +54,10 @@ function mosInitializeDev() {
 
 /** Pure policy phase: never opens a Google resource until the complete binding passes. */
 function mosPolicy_() {
-  const p = PropertiesService.getScriptProperties().getProperties(), checks = [];
+  return mosPolicyForProperties_(PropertiesService.getScriptProperties().getProperties());
+}
+function mosPolicyForProperties_(p) {
+  const checks = [];
   const add = (code, ok) => checks.push({code, ok: !!ok});
   add('DEV_SCRIPT_BINDING', mosAnchor_(p) && p.MOS_ENVIRONMENT === 'DEV');
   add('CONFIG_VERSION', p.MOS_CONFIG_VERSION === MOS_CONFIG_VERSION);
@@ -105,4 +108,68 @@ function mosValidateConfiguration_() {
     return {ready: false, offlineReady: true, liveEnabled: false,
       checks: [{code: 'CONFIGURATION_READ_FAILED', ok: false}]};
   }
+}
+
+/** Run once in the Apps Script editor for a new Marketing console deployment. */
+function mosConfigureMarketingFromProperties_() {
+  return mosDocumentLock_(() => {
+    const store = PropertiesService.getScriptProperties();
+    const p = store.getProperties();
+    const parentId = p.MOS_SHARED_PROJECT_FOLDER_ID;
+    const scriptId = ScriptApp.getScriptId();
+    for (const key of [...MOS_RESOURCE_KEYS, 'MOS_SHARED_PROJECT_FOLDER_ID', 'OPENAI_API_KEY']) {
+      if (!String(p[key] || '').trim()) throw Error('Missing Script Property: ' + key);
+    }
+    mosDocumentRequire_(!MOS_RESOURCE_KEYS.some(k => p[k] === parentId), 'DISTINCT_DEV_RESOURCES_REQUIRED');
+    mosDocumentRequire_(!p.MOS_DEV_SCRIPT_ID || p.MOS_DEV_SCRIPT_ID === scriptId, 'DEV_SCRIPT_BINDING_MISMATCH');
+    mosDocumentRequire_(!p.MOS_DOCUMENT_SWITCH, 'DOCUMENT_SETUP_INCOMPLETE');
+
+    const resources = {scriptId};
+    MOS_RESOURCE_KEYS.forEach(key => { resources[key] = p[key]; });
+    const document = {...resources, parentId, budgetMode: 'UNCAPPED_ONE_DOCUMENT'};
+    const updates = {};
+    for (const [key, expected] of Object.entries({
+      MOS_APPROVED_DEV_RESOURCES: resources, MOS_DOCUMENT_TEST_APPROVAL: document
+    })) {
+      if (p[key]) {
+        const existing = JSON.parse(p[key]);
+        mosDocumentRequire_(Object.keys(expected).every(k => existing && existing[k] === expected[k]),
+          'EXISTING_APPROVAL_CONFLICT');
+      } else updates[key] = JSON.stringify(expected);
+    }
+    const defaults = {...MOS_DEFAULTS, MA06_MAX_CONTACTS_PER_RUN: '5'};
+    for (const [key, value] of Object.entries(defaults)) {
+      if (p[key] === undefined) updates[key] = value;
+    }
+    if (!p.MOS_DOCUMENT_TEST_APPROVAL && p.MA06_MAX_CONTACTS_PER_RUN === MOS_DEFAULTS.MA06_MAX_CONTACTS_PER_RUN)
+      updates.MA06_MAX_CONTACTS_PER_RUN = '5';
+    updates.MOS_DEV_SCRIPT_ID = scriptId;
+    updates.MOS_DOCUMENT_TEST_ENABLED = 'true';
+    const next = {...p, ...updates};
+    const policy = mosPolicyForProperties_(next);
+    const failed = policy.checks.filter(check => !check.ok).map(check => check.code);
+    if (failed.length) throw Error('Check Script Properties: ' + failed.join(', '));
+    mosDocumentRequire_(next.MARKETING_EXTRACTION_PROVIDER === 'openai' &&
+      next.OPENAI_REASONING_EFFORT === 'low' && next.OPENAI_RESEARCH_REASONING_EFFORT === 'medium' &&
+      next.MA06_MAX_CONTACTS_PER_RUN === '5', 'DOCUMENT_SETTINGS_MISMATCH');
+
+    // Validate the folder layout before recording either approval.
+    mosDocumentRequire_(!DriveApp.getFolderById(parentId).isTrashed(), 'DEV_FOLDER_INVALID');
+    for (const key of MOS_RESOURCE_KEYS) {
+      const folder = key === 'PARSER_INPUT_FOLDER' || key === 'PARSER_OUTPUT_FOLDER';
+      const file = folder ? DriveApp.getFolderById(p[key]) : DriveApp.getFileById(p[key]);
+      mosDocumentRequire_(!file.isTrashed() && file.getName().startsWith('MOS DEV '), 'DEV_RESOURCE_INVALID');
+      let within = mosDocumentParents_(file, parentId);
+      if (!folder) {
+        mosDocumentRequire_(file.getMimeType() === 'application/vnd.google-apps.spreadsheet', 'DEV_SPREADSHEET_INVALID');
+        SpreadsheetApp.openById(p[key]).getSheets();
+        const parents = file.getParents();
+        while (!within && parents.hasNext()) within = mosDocumentParents_(parents.next(), parentId);
+      }
+      mosDocumentRequire_(within, 'DEV_RESOURCE_PARENT_INVALID');
+    }
+    store.setProperties(updates, false);
+    console.log('Marketing setup complete. Daily pickup can be enabled from the console.');
+    return {ok: true, paidExecutionStarted: false};
+  });
 }
