@@ -276,6 +276,18 @@ test('a removed active report is skipped only before extraction has a checkpoint
   }
 });
 
+test('daily pickup leaves changed bytes under a completed Drive ID in Input',()=>{
+  const t=fixture();start(t);
+  const run=t.c.mosDocumentRead_();
+  run.state='COMPLETE';run.phase='COMPLETE';
+  t.c.mosDocumentSave_(run);
+  t.ctx.input.getFilesByType=t.ctx.input.getFiles;
+  t.pdf.moveTo=()=>assert.fail('a changed PDF must not be archived as a duplicate');
+  t.changePdf();
+  assert.throws(()=>t.c.mosPickupStep_(t.c.PropertiesService.getScriptProperties(),{id:'PDF_ID'}),/DOCUMENT_CONTENT_CHANGED/);
+  assert.equal(t.paid(),0);
+});
+
 test('automatic parser processes only the selected file and never dispatches folder-wide CSV import',()=>{
   const t=fixture(),c=t.c;
   require('node:vm').runInContext("MOS_DOCUMENT_EXECUTION={pickupId:'selected'}",c);

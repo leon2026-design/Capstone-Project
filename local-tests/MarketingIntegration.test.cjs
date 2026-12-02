@@ -1004,13 +1004,28 @@ test('an identical report uploaded as a new Drive file is recognised by content 
   assert.equal(JSON.stringify(t.actionable()), actionable);
   assert.equal(t.books.SOURCE.sheets.length, tabs, 'no second report tab');
   assert.deepEqual(JSON.parse(t.properties.MA_REPORT_COPY),
-    {sheetId: JSON.parse(t.properties[fingerprint]).sheetId, state: 'IMPORTED', duplicateOf: 'ORIG'});
+    {sheetId: JSON.parse(t.properties[fingerprint]).sheetId, state: 'IMPORTED', duplicateOf: 'ORIG',
+      contentDigest: t.context.marketingFullDigest_(original.getBlob().getBytes())});
 
   // A changed file is still extracted normally.
   t.upload('CHANGED', [sourceRecord({'Name / DJ Alias': 'Changed DJ', 'Email Address': 'changed@example.test'})]);
   assert.equal(t.context.runMarketingAgent().processed, 1);
   assert.equal(t.calls.length, calls + 1);
   assert.deepEqual(djNames(t), ['Changed DJ', 'Copy DJ']);
+});
+
+test('a replaced Drive file cannot reuse the previous report checkpoint', () => {
+  const t = integration();
+  const original = t.upload('ORIG', [sourceRecord({'Name / DJ Alias': 'Original DJ'})]);
+  assert.equal(t.context.runMarketingAgent().processed, 1);
+  const checkpoint = t.properties.MA_REPORT_ORIG;
+  const calls = t.calls.length;
+  const changed = t.upload('ORIG', [sourceRecord({'Name / DJ Alias': 'Different DJ'})], 'application/pdf', 'Revised.pdf', 2);
+  assert.notEqual(changed, original);
+  assert.throws(() => t.context.runMarketingAgent(), /1 report\(s\) failed/);
+  assert.equal(changed.folder, 'INPUT');
+  assert.equal(t.calls.length, calls);
+  assert.equal(t.properties.MA_REPORT_ORIG, checkpoint);
 });
 
 test('identical copies wait only for a live job, and stale fingerprints are replaced', () => {

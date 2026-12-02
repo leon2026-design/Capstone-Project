@@ -238,11 +238,13 @@ function mosStartDocument_(pickupId) {
       }
       const file = mosDocumentInput_(ctx, pickupId, false, !!pickupId);
       const checkpoint = pickupId && JSON.parse(ctx.p['MA_REPORT_' + pickupId] || 'null');
+      const digest = marketingFullDigest_(file.getBlob().getBytes());
+      if (checkpoint?.contentDigest) marketingCheckReportDigest_(digest, checkpoint.contentDigest);
       const master = ctx.db.getSheetByName('Master_Contacts') || ctx.db.insertSheet('Master_Contacts');
       if (!master.getLastRow()) master.getRange(1,1,1,MASTER_CONTACT_HEADERS.length).setValues([MASTER_CONTACT_HEADERS]);
       else indexRequiredHeaders(master.getDataRange().getDisplayValues()[0], MASTER_CONTACT_HEADERS, 'Master_Contacts');
       mosDocumentSave_({runId: Utilities.getUuid(), documentId: file.getId(), documentName: file.getName(),
-        digest: marketingDigest_(file.getBlob().getBytes()), state: 'RUNNING', phase: 'EXTRACTION',
+        digest, state: 'RUNNING', phase: 'EXTRACTION',
         platforms: djEnrichmentLiveSettings_(PropertiesService.getScriptProperties()).platforms,
         cohortDigest: '', lease: null, stalled: 0, alreadyImported: checkpoint?.state === 'IMPORTED',
         scheduled: !!pickupId, sharedBooks: !!pickupId, reviewEachBatch: !pickupId && ctx.p.MOS_DOCUMENT_REVIEW_EACH_BATCH === 'true',
@@ -296,7 +298,7 @@ function mosAdvanceDocument_(runId, pickupId) {
         s.state = 'PAUSED'; s.code = 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME'; s.lease = null; mosDocumentSave_(s); return null;
       }
       const file = mosDocumentInput_(ctx, s.documentId, s.phase === 'RESEARCH', s.scheduled);
-      mosDocumentRequire_(marketingDigest_(file.getBlob().getBytes()) === s.digest, 'DOCUMENT_CONTENT_CHANGED');
+      marketingCheckReportDigest_(marketingFullDigest_(file.getBlob().getBytes()), s.digest);
       const x = mosDocumentProgress_(ctx, s);
       if (s.phase === 'RESEARCH') {
         mosDocumentRequire_(x.imported && mosDocumentDigest_(x.ids) === s.cohortDigest, 'IMPORTED_COHORT_CHANGED');

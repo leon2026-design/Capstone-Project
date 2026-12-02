@@ -3,7 +3,7 @@
 body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 20px;color:#172b4d}button,select{padding:10px 14px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f5f7;padding:16px}.notice{padding:16px;background:#fff4d6}.services{display:flex;gap:16px;flex-wrap:wrap}.service,.job{border:1px solid #dce1e8;padding:18px;margin:12px 0;border-radius:8px}.service{flex:1;min-width:250px}button:disabled{opacity:.5}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid #eee} .tablewrap{overflow:auto}li{margin:6px 0}.state{font-weight:700}details{margin:18px 0}
 </style></head><body>
 <h1>Music Operations Suite</h1><h2>Development Test Console</h2>
-<p class="notice">Marketing can process one real PDF in the approved DEV folders. This is a paid test with no dollar cap: extraction effort low, research effort medium, at most five contacts per batch. Production writes, outreach and production Mediabase submissions remain disabled.</p>
+<p class="notice">Marketing processes real PDFs in the approved DEV folders. Extraction and research are paid and have no dollar cap. Each research batch processes up to five contacts.</p>
 <section class="service"><h2>Marketing — full document test</h2>
 <p>Place exactly one PDF in MOS DEV Input. Start imports that report, archives it after import, then researches all eligible imported contacts. Candidates still require human review.</p>
 <button id="document-start" disabled>Start full document test</button><button id="document-pause" disabled>Pause</button><button id="document-resume" disabled>Resume</button>
@@ -74,6 +74,7 @@ function documentRender(data){
     SHEET_CAPACITY_FAILED:'Google Sheets could not add the required space. Check the workbook capacity and permissions, then resume.',
     DUPLICATE_REPORT_SKIPPED:'Duplicate report skipped.',
     REMOVED_BEFORE_EXTRACTION:'Report removed before extraction.',
+    DOCUMENT_CONTENT_CHANGED:'Restore the original report before resuming. Upload any revised report as a new PDF.',
     QUEUED_PDF_MOVED_OR_CHANGED:'Restore the report to its expected folder, then resume.',
     EXTRACTION_SECTION_FAILED:'A report section needs review. Check Apps Script executions for details.'
   };
@@ -109,15 +110,19 @@ el('next-document').addEventListener('click',()=>{
     .mosPrepareNextDocument(el('next-extraction').value,el('next-contacts').value,nextRequestId,'PREPARE_NEW_RUN');
 });
 documentStatus();nextSetup();setInterval(documentStatus,15000);
+let pickupChecking = false;
 function pickupRpc() {
+  pickupChecking = true;
   el('daily-on').disabled = el('daily-off').disabled = true;
   return google.script.run.withSuccessHandler(state => {
+    pickupChecking = false;
     el('daily-on').disabled = state.enabled;
     el('daily-off').disabled = !state.enabled;
     el('daily-status').textContent = (state.enabled ? 'Daily pickup is on. ' : 'Daily pickup is off. ') + state.message;
     el('pickup-last-result').textContent = state.lastResult || '';
     list('pickup-queue', state.queued || [], item => item.name);
   }).withFailureHandler(error => {
+    pickupChecking = false;
     el('daily-status').textContent = (error.message || 'Schedule unavailable.') + ' Refresh to check.';
     el('queue-refresh').disabled = false;
   });
@@ -126,6 +131,9 @@ el('daily-on').onclick = () => {
   if (confirm('Enable daily report pickup? PDFs in MOS DEV Input will be processed automatically using the shared extraction spreadsheet and contacts database. Extraction and contact research use paid API calls with no spending cap.')) pickupRpc().mosSetDailyPickup(true);
 };
 el('daily-off').onclick = () => pickupRpc().mosSetDailyPickup(false);
-el('queue-refresh').onclick = () => pickupRpc().mosGetPickupStatus();
-pickupRpc().mosGetPickupStatus();
+function refreshPickup() {
+  if (!pickupChecking && !document.hidden) pickupRpc().mosGetPickupStatus();
+}
+el('queue-refresh').onclick = refreshPickup;
+refreshPickup();setInterval(refreshPickup,30000);
 </script></body></html>

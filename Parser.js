@@ -57,7 +57,7 @@ function processNewPDFs(run) {
         stats.deferred = stats.deferred || result.deferred;
       } catch (error) {
         if (error.leaseLost || pickupId && ['SHEET_CAPACITY_FAILED', 'REPORT_FINGERPRINT_NOT_SAVED',
-          'DUPLICATE_REPORT_HISTORY_MISSING'].includes(error.code)) throw error;
+          'DUPLICATE_REPORT_HISTORY_MISSING', 'DOCUMENT_CONTENT_CHANGED'].includes(error.code)) throw error;
         stats.failed++;
         logMarketingFailure_("REPORT", file.getId(), error);
       }
@@ -191,13 +191,16 @@ function marketingResumeCheckpoint_(file, targetFolder, digest) {
   const props = PropertiesService.getScriptProperties();
   const checkpointKey = "MA_REPORT_" + file.getId();
   const checkpoint = JSON.parse(props.getProperty(checkpointKey));
+  if (checkpoint.contentDigest) {
+    marketingCheckReportDigest_(digest || marketingFullDigest_(file.getBlob().getBytes()), checkpoint.contentDigest);
+  }
   const ss = SpreadsheetApp.openById(SPREADSHEET_DATA_EXTRACTION);
   const sheet = ss.getSheets().find(tab => tab.getSheetId() === checkpoint.sheetId);
   if (!sheet || sheet.getLastRow() < 2) throw new Error("Missing checkpoint report tab: " + file.getId());
   if (checkpoint.state !== "IMPORTED") {
     importReportContactsUnlocked_([sheet.getSheetId()]);
     SpreadsheetApp.flush();
-    props.setProperty(checkpointKey, JSON.stringify({sheetId: sheet.getSheetId(), state: "IMPORTED"}));
+    props.setProperty(checkpointKey, JSON.stringify({...checkpoint, state: "IMPORTED"}));
   }
   if (!checkpoint.duplicateOf) marketingRememberContent_(file, sheet.getSheetId(), digest);
   file.moveTo(targetFolder);
@@ -212,11 +215,11 @@ function marketingRememberContent_(file, sheetId, digest) {
   const scheduled = typeof MOS_DOCUMENT_EXECUTION !== 'undefined' && MOS_DOCUMENT_EXECUTION?.pickupId;
   try {
     const props = PropertiesService.getScriptProperties();
-    const key = "MA_CONTENT_" + (digest || marketingDigest_(file.getBlob().getBytes()));
+    const key = "MA_CONTENT_" + (digest?.slice(0, 16) || marketingDigest_(file.getBlob().getBytes()));
     let current = null;
     try { current = JSON.parse(props.getProperty(key) || "null"); } catch (error) {}
     if (scheduled) {
-      const exactKey = 'MA_CONTENT_SHA256_' + marketingFullDigest_(file.getBlob().getBytes());
+      const exactKey = 'MA_CONTENT_SHA256_' + (digest?.length === 64 ? digest : marketingFullDigest_(file.getBlob().getBytes()));
       if (!props.getProperty(exactKey)) props.setProperty(exactKey, JSON.stringify({fileId: file.getId(), sheetId}));
     }
     if (current && current.fileId !== file.getId() && marketingContentValid_(current)) return;
@@ -285,7 +288,9 @@ function marketingContentInProgress_(digest, fileId) {
 function marketingFinalizeReport_(file, records, targetFolder, digest) {
   const props = PropertiesService.getScriptProperties();
   const checkpointKey = "MA_REPORT_" + file.getId();
-  if (props.getProperty(checkpointKey)) return marketingResumeCheckpoint_(file, targetFolder, digest);
+  const fullDigest = digest ? marketingFullDigest_(file.getBlob().getBytes()) : undefined;
+  if (digest) marketingCheckReportDigest_(fullDigest, digest);
+  if (props.getProperty(checkpointKey)) return marketingResumeCheckpoint_(file, targetFolder, fullDigest);
   const ss = SpreadsheetApp.openById(SPREADSHEET_DATA_EXTRACTION);
   const name = file.getName().replace(/\.(pdf|docx?)$/i, "")
     .replace(/[\[\]:*?\/\\]/g, " ").trim().slice(0, 45) || "Report";
@@ -305,14 +310,15 @@ function marketingFinalizeReport_(file, records, targetFolder, digest) {
   formatCampaignReportSheet(sheet);
 
   SpreadsheetApp.flush();
-  props.setProperty(checkpointKey, JSON.stringify({sheetId: sheet.getSheetId(), state: "EXTRACTED"}));
+  const checkpoint = {sheetId: sheet.getSheetId(), contentDigest: fullDigest, state: "EXTRACTED"};
+  props.setProperty(checkpointKey, JSON.stringify(checkpoint));
 
   // Import this exact tab automatically.
   importReportContactsUnlocked_([sheet.getSheetId()]);
 
   SpreadsheetApp.flush();
-  props.setProperty(checkpointKey, JSON.stringify({sheetId: sheet.getSheetId(), state: "IMPORTED"}));
-  marketingRememberContent_(file, sheet.getSheetId(), digest);
+  props.setProperty(checkpointKey, JSON.stringify({...checkpoint, state: "IMPORTED"}));
+  marketingRememberContent_(file, sheet.getSheetId(), fullDigest);
 
   //Move the PDF only after MA-04 import succeeds.
   file.moveTo(targetFolder);
@@ -530,7 +536,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   const outcome = {state: "pending", failed: 0, deferred: false};
   const fileId = file.getId();
   if (PropertiesService.getScriptProperties().getProperty("MA_REPORT_" + fileId)) {
-    const resumeDigest = marketingDigest_(file.getBlob().getBytes());
+    const resumeDigest = marketingFullDigest_(file.getBlob().getBytes());
     marketingWithLock_(() => {
       marketingAssertOwner_(run);
       marketingResumeCheckpoint_(file, targetFolder, resumeDigest);
@@ -549,7 +555,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
       marketingWithLock_(() => {
         marketingAssertOwner_(run);
         PropertiesService.getScriptProperties().setProperty("MA_REPORT_" + fileId, JSON.stringify(
-          {sheetId: original.sheetId, state: "IMPORTED", duplicateOf: original.fileId}));
+          {sheetId: original.sheetId, state: "IMPORTED", duplicateOf: original.fileId, contentDigest: fullDigest}));
         file.moveTo(targetFolder);
       });
       console.log("Skipped " + file.getName() + " (" + fileId + "): identical content was already imported from " +
@@ -711,6 +717,15 @@ function marketingDigest_(bytes) {
 function marketingFullDigest_(bytes) {
   return Array.from(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes),
     byte => ((byte + 256) % 256).toString(16).padStart(2, "0")).join("");
+}
+
+// Older jobs and document runs stored the first 16 characters of the same hash.
+function marketingCheckReportDigest_(current, expected) {
+  if (current.slice(0, expected.length) !== expected) {
+    const error = new Error('DOCUMENT_CONTENT_CHANGED');
+    error.code = error.message;
+    throw error;
+  }
 }
 
 function marketingLoadJob_(fileId) {

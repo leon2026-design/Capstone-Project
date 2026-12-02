@@ -177,7 +177,10 @@ function mosPickupStep_(p, job) {
     // A completed PDF can be put back in Input. Archive it again without research.
     const ctx = mosDocumentContext_();
     const file = mosPickupFindInInput_(ctx.input, job.id);
-    if (file) file.moveTo(ctx.output);
+    if (file) {
+      marketingCheckReportDigest_(marketingFullDigest_(file.getBlob().getBytes()), run.digest);
+      file.moveTo(ctx.output);
+    }
     const message = run.code === 'DUPLICATE_REPORT_SKIPPED' || file ? 'Duplicate report skipped.' : 'Report complete.';
     mosDocumentLock_(() => mosPickupFinish_(p, job.id, run.documentName + ': ' + message));
     return message;
@@ -253,7 +256,9 @@ function mosPickupBatch_(event) {
   try { message = mosPickupStep_(p, work.job); }
   catch (error) {
     delay = 0;
-    message = 'Pickup paused: ' + mosDocumentSafeCode_(error) + '. Check the document run and execution log.';
+    message = error.code === 'DOCUMENT_CONTENT_CHANGED'
+      ? 'Pickup paused because a report was replaced. Restore the original version or upload the revision as a new PDF.'
+      : 'Pickup paused: ' + mosDocumentSafeCode_(error) + '. Check the document run and execution log.';
     console.error(mosRedact_(String(error)));
   } finally {
     mosDocumentLock_(() => {
