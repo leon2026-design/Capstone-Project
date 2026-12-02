@@ -13,7 +13,13 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <p id="readiness" role="status">Checking development setup…</p><p id="worker" role="status">Checking test worker…</p>
 <label for="mode">Test depth </label><select id="mode"><option value="quick">Quick — focused fixtures, Chromium</option><option value="full">Full — complete suites, three browsers</option></select>
 <div class="services"><section class="service"><h2>Marketing</h2><p>Report import, field mapping, duplicates, DJ identities, profile evidence and recommendation checks.</p><button id="market" disabled>Run Marketing tests</button></section>
-<section class="service"><h2>Audio / Mediabase</h2><p>Audio and tag preservation, approval, journaled recovery, mock submission and duplicate prevention.</p><button id="audio" disabled>Run Audio / Mediabase tests</button></section></div>
+<section class="service"><h2>Audio / Mediabase</h2><p>Audio and tag preservation, approval, journaled recovery, mock submission and duplicate prevention.</p><button id="audio" disabled>Run Audio / Mediabase tests</button><h3>Inspect actual audio</h3>
+<p>Select a folder of nested MP3/WAV files in the local intake page.
+Start <code>npm run audio:intake</code> in <code>mediabase-agent</code>
+on this computer first.</p>
+<p><a id="audio-intake" href="http://127.0.0.1:4318/#from-console" target="_top">Open real audio intake</a></p>
+<p>Local copies only; no approval, paid research or production submission.
+This opens the local intake in this tab. Back to console returns here. Download results before leaving. It does not use the fixture worker.</p></section></div>
 <details><summary>Combined check</summary><p>Runs both independent suites. A cross-agent handoff remains unimplemented.</p><button id="integrated" disabled>Run both test suites</button></details>
 <button id="refresh">Refresh status</button><button id="demo">Run offline demo</button>
 <p id="message" role="status"></p><h2>Test runs</h2><p>Jobs and results are saved in the shared Drive bridge folder. Queued jobs need an online DEV worker and this page open for dispatch. Running jobs continue if you close the page.</p><div id="jobs" aria-live="polite">No test jobs loaded.</div>

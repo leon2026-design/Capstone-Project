@@ -81,3 +81,16 @@ test('unfinished document suppresses fixture polling even when its panel is open
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosGetTestDashboard'||c.method==='mosAdvanceDocumentTest'));
   expect(calls).toHaveLength(0);
 });
+
+
+test('real audio entry opens a local page without dispatching a fixture job', async ({page}) => {
+  await consolePage(page, false);
+  await page.getByText('Developer regression checks (fixtures)', {exact:true}).click();
+  await expect(page.locator('#audio-intake')).toHaveAttribute('href', 'http://127.0.0.1:4318/#from-console');
+  await expect(page.locator('#audio-intake')).toHaveAttribute('target', '_top');
+  await expect(page.locator('#audio')).toBeDisabled();
+  const calls = await page.evaluate(() =>
+    (window as any).testCalls.filter((c:any) => c.method === 'mosQueueTest')
+  );
+  expect(calls).toHaveLength(0);
+});
