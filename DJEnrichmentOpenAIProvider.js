@@ -830,6 +830,8 @@ function djEnrichmentOpenAISearch_(query, context, config, platforms, usage, dia
 	if (config.effort) request.reasoning = { effort: config.effort };
 	const started = Date.now();
 	let response;
+	const consoleRequest = typeof mosDocumentBeforeRequest_ === 'function'
+		? mosDocumentBeforeRequest_('research', config.model) : null;
 	try {
 		response = context.fetch("responses.web_search", DJ_ENRICHMENT_OPENAI_URL, {
 			method: "post",
@@ -840,6 +842,7 @@ function djEnrichmentOpenAISearch_(query, context, config, platforms, usage, dia
 			payload: JSON.stringify(request)
 		});
 	} catch (error) {
+		if (consoleRequest) mosDocumentRecordRequest_(consoleRequest, null, 0);
 		djEnrichmentOpenAIRecordUsage_(usage, config, Date.now() - started, null, 0);
 		throw djEnrichmentOpenAIError_("OpenAI research request failed: " +
 			(error && error.message || error), true);
@@ -850,6 +853,7 @@ function djEnrichmentOpenAISearch_(query, context, config, platforms, usage, dia
 	let body = null;
 	try { body = JSON.parse(response.getContentText()); } catch (_) {}
 	const observed = body ? djEnrichmentOpenAIObserved_(body) : { searches: 0, urls: [], queries: [] };
+	if (consoleRequest) mosDocumentRecordRequest_(consoleRequest, body && body.usage, observed.searches);
 	djEnrichmentOpenAIRecordUsage_(usage, config, elapsed, body, observed.searches);
 	const tokens = body && body.usage || {};
 	session.searches += observed.searches;
