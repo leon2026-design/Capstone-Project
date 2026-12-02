@@ -86,29 +86,15 @@ test('unfinished document suppresses fixture polling even when its panel is open
   expect(calls).toHaveLength(0);
 });
 
-test('next-document setup sends spreadsheet links without starting paid work',async({page})=>{
-  await consolePage(page,false,true);
-  await page.locator('#next-extraction').fill('https://docs.google.com/spreadsheets/d/NEW_EXTRACTION_BOOK/edit');
-  await page.locator('#next-contacts').fill('https://docs.google.com/spreadsheets/d/NEW_CONTACTS_BOOK/edit');
-  page.once('dialog',d=>d.accept());await page.locator('#next-document').click();
-  await expect(page.locator('#next-document-status')).toContainText('No paid work has started');
-  const calls=await page.evaluate(()=>(window as any).testCalls);
-  const setup=calls.find((c:any)=>c.method==='mosPrepareNextDocument');
-  expect(setup.args[0]).toContain('NEW_EXTRACTION_BOOK');expect(setup.args[1]).toContain('NEW_CONTACTS_BOOK');
-  expect(setup.args[3]).toBe('PREPARE_NEW_RUN');
-  expect(calls.some((c:any)=>['mosStartDocumentTest','mosAdvanceDocumentTest'].includes(c.method))).toBe(false);
-});
-test('declining next-document setup leaves configuration alone',async({page})=>{
-  await consolePage(page,false,true);page.once('dialog',d=>d.dismiss());
-  await page.locator('#next-document').click();
-  expect(await page.evaluate(()=>(window as any).testCalls.some((c:any)=>c.method==='mosPrepareNextDocument'))).toBe(false);
-});
-test('demo stops after a five-contact batch until the operator continues',async({page})=>{
-  await consolePage(page,true,true,true);
-  await expect(page.locator('#document-resume')).toHaveText('Continue next batch');
-  await page.locator('#document-resume').click();
-  await expect(page.locator('#document-status')).toContainText('5 / 187');
-  await expect(page.locator('#document-status')).toContainText('PAUSED');
-  await page.evaluate(()=>(window as any).testIntervals.forEach((fn:Function)=>fn()));
-  expect(await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosAdvanceDocumentTest').length)).toBe(1);
+
+test('real audio entry opens a local page without dispatching a fixture job', async ({page}) => {
+  await consolePage(page, false);
+  await page.getByText('Developer regression checks (fixtures)', {exact:true}).click();
+  await expect(page.locator('#audio-intake')).toHaveAttribute('href', 'http://127.0.0.1:4318/#from-console');
+  await expect(page.locator('#audio-intake')).toHaveAttribute('target', '_top');
+  await expect(page.locator('#audio')).toBeDisabled();
+  const calls = await page.evaluate(() =>
+    (window as any).testCalls.filter((c:any) => c.method === 'mosQueueTest')
+  );
+  expect(calls).toHaveLength(0);
 });

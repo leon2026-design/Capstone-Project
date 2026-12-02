@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audio / Mediabase — real audio intake</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/review.js" defer></script><script src="/app.js" defer></script>
+</head>
+<body data-session="__INTAKE_TOKEN__" data-max-bytes="__MAX_FILE_BYTES__">
+<header>
+<p class="eyebrow">Music Operations Suite · Local development</p>
+<h1>Audio / Mediabase</h1>
+<p>Inspect actual MP3 and WAV files, including nested folders.</p>
+
+<p><button id="back-to-console" type="button">Back to console</button></p>
+<p id="navigation-status" role="status"></p>
+</header>
+
+<section class="notice">
+<strong>Local compatibility check</strong>
+<p>Original files are read through your browser and never written. Selected audio is sent only to this computer's local processor. Temporary copies are checked and deleted. Nothing goes to Google, Dropbox, an AI provider or Mediabase.</p>
+<p>A passing result means the existing-tag technical roundtrip passed. It does not approve metadata, fill missing values, certify Tag Editor compatibility or prepare a final submission.</p>
+</section>
+
+<section id="selection">
+<h2>Select audio</h2>
+<p>Choose files or a folder, or drop them below. Nested MP3/WAV files are included. Up to 1,000 files and 8 GiB per session; individual files over 256 MiB are marked blocked.</p>
+<div class="controls">
+<label class="picker">Choose folder<input id="folder" type="file" webkitdirectory multiple></label>
+<label class="picker">Choose files<input id="files" type="file" accept=".mp3,.wav,.wave" multiple></label>
+</div>
+<div id="drop" tabindex="0" role="button" aria-label="Drop audio files or folders here, or press Enter to choose a folder">
+Drop files or a folder here
+</div>
+<p id="selection-summary" role="status">No files selected.</p>
+<button id="inspect" disabled>Inspect selected audio</button>
+<button id="stop" disabled>Stop after current file</button>
+<p id="progress" role="status" aria-live="polite">No inspection started.</p>
+</section>
+
+<section>
+<h2>Review summary</h2>
+<div id="review-summary" aria-live="polite">
+Inspect selected audio to see review suggestions.
+</div>
+</section>
+<section><h2>File results</h2>
+<p id="summary">No results yet.</p>
+<div class="controls">
+<button id="json" disabled>Download JSON report</button>
+<button id="csv" disabled>Download CSV report</button>
+</div>
+<div class="tablewrap">
+<table>
+<thead><tr>
+<th>Relative file</th><th>Format</th><th>Artist</th><th>Title</th>
+<th>Version / mix</th><th>ISRC</th><th>Status</th><th>Details</th>
+</tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</div>
+</section>
+
+<footer>
+<p>Embedded metadata is evidence for review, not automatically authoritative. A title-derived version is only a hint. Missing, conflicting or unsupported tags remain visible.</p>
+<p>Reports contain file names and metadata. Store and share them privately. Audio copies are deleted; reports stay in this page until you download them or close it.</p>
+</footer>
+</body>
+</html>
