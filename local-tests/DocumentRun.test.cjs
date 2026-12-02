@@ -2,7 +2,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const {setup,BASE_HEADERS}=require('./support/marketingFixture.cjs');
 const {Book,Sheet}=require('./support/marketingFixture.cjs');
 function fixture(){
- const t=setup(['DJIdentityResolver.js','DJIdentityReview.js','DJEngagementLinker.js','DJFollowUpQueue.js','apiInventory.js','ImportIntegration.js','MarketingAgent.js','DJEnrichment.js','DJEnrichmentOpenAIProvider.js','DJEnrichmentLive.js','test-console/Config.js','test-console/DocumentRun.js']);
+ const t=setup(['DJIdentityResolver.js','DJIdentityReview.js','DJEngagementLinker.js','DJFollowUpQueue.js','apiInventory.js','ImportIntegration.js','MarketingAgent.js','DJEnrichment.js','DJEnrichmentOpenAIProvider.js','DJEnrichmentLive.js','test-console/Config.js','test-console/DocumentRun.js','test-console/DailyPickup.js']);
  const c=t.context,p=t.properties,realContext=c.mosDocumentContext_;let folder='INPUT',bytes='pdf',paid=0;const batches=[];
  const legacy={run:c.runDJEnrichmentLive,read:c.djEnrichmentReadTargets,identity:c.djEnrichmentIdentity},errors=[];
  c.console.error=e=>errors.push(String(e));
@@ -159,4 +159,69 @@ test('review-each-batch pauses after five and Resume advances the same cohort',(
  t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,1);
  t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'PAUSED');assert.equal(s.run.contactsResearched,10);
  t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);
+});
+
+test('daily clock snapshots two PDFs once and completes separate sessions after the browser closes', () => {
+  const t=rotationFixture(), {c,p}=t, timers=new Map(), order=[];
+  const oldRows=JSON.stringify(t.master.rows);
+  let counter=0, scans=0;
+  const iter=items=>{let i=0;return {hasNext:()=>i<items.length,next:()=>items[i++]};};
+  c.ScriptApp={getProjectTriggers:()=>Array.from(timers.values()), deleteTrigger:x=>timers.delete(x.getUniqueId()),
+    newTrigger:handler=>({timeBased(){return this},atHour(n){assert.equal(n,18);return this},nearMinute(n){assert.equal(n,0);return this},
+      inTimezone(z){assert.equal(z,'America/New_York');return this},everyDays(n){assert.equal(n,1);return this},
+      after(n){assert.ok(n>=60000);return this},create(){const id=String(++counter),trigger={getUniqueId:()=>id,getHandlerFunction:()=>handler};
+        timers.set(id,trigger);return trigger;}})};
+  const reports={};
+  function add(id){
+    let parent='INPUT';
+    t.files[id]=reports[id]={getId:()=>id,getName:()=>id+'.pdf',getBlob:()=>({getBytes:()=>Buffer.from(id)}),
+      getMimeType:()=> 'application/pdf', isTrashed:()=>false,getParents:()=>iter([{getId:()=>parent}]),archive:()=>parent='OUTPUT'};
+  }
+  add('A');add('B');
+  t.ctx.input.getFilesByType=()=>{scans++;return iter(Object.values(reports).filter(f=>c.mosDocumentParents_(f,'INPUT')));};
+  c.SpreadsheetApp.create=name=>{
+    const id='NEW_BOOK_ID_'+(++counter);let parent='ROOT';
+    t.files[id]={getId:()=>id,getName:()=>name,getMimeType:()=> 'application/vnd.google-apps.spreadsheet',isTrashed:()=>false,
+      getParents:()=>iter([{getId:()=>parent}]),moveTo:f=>{parent=f.getId();}};
+    return t.books[id]=new Book(id,[new Sheet('Sheet1',1,[])]);
+  };
+  c.runMarketingAgent=()=>{
+    const s=c.mosDocumentRead_(),db=t.books[p.CONTACT_DATABASE_SPREADSHEET_ID];
+    order.push('extract '+s.documentId);
+    db.getSheetByName('Master_Contacts').appendRow(BASE_HEADERS.map(h=>h==='Contact ID'?'CT-'+s.documentId:''));
+    p['MA_REPORT_'+s.documentId]=JSON.stringify({state:'IMPORTED'});
+    reports[s.documentId].archive();
+  };
+  c.djEnrichmentReadTargets=()=>[{contactId:'CT-'+c.mosDocumentRead_().documentId,name:'DJ'}];
+  c.runDJEnrichmentLive=()=>{
+    const s=c.mosDocumentRead_(),db=t.books[p.CONTACT_DATABASE_SPREADSHEET_ID],sh=db.insertSheet('DJ_Enrichment_Jobs');
+    order.push('research '+s.documentId);
+    sh.appendRow(['Job ID','Contact ID','Observation ID','Research Target','Provider','Job Status']);
+    for(const platform of s.platforms) sh.appendRow([platform,p.MA06_CONTACT_IDS,'',platform,'fixture','NOT_FOUND']);
+  };
+  c.mosSetDailyPickup(true);c.mosSetDailyPickup(true);
+  assert.equal(timers.size,1);assert.equal(scans,0);
+  c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  add('LATE');
+  for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<20;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  assert.deepEqual(order,['extract A','research A','extract B','research B'],JSON.stringify(p.MOS_PICKUP_STATUS));
+  assert.equal(scans,1);assert.equal(timers.size,1);assert.equal(t.archives(),3-1);
+  assert.equal(JSON.stringify(t.master.rows),oldRows);
+  assert.ok(c.mosDocumentParents_(reports.LATE,'INPUT'));
+  c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  const old=p.MOS_PICKUP_BATCH_CLOCK;c.mosSetDailyPickup(false);c.mosPickupBatch_({triggerUid:old});
+  assert.equal(timers.size,0);assert.equal(order.length,4);
+});
+
+test('automatic parser processes only the selected file and never dispatches folder-wide CSV import',()=>{
+  const t=fixture(),c=t.c;
+  require('node:vm').runInContext("MOS_DOCUMENT_EXECUTION={pickupId:'selected'}",c);
+  let processed=[];
+  const f={getId:()=> 'selected', getMimeType:()=> 'application/pdf'};
+  c.DriveApp={getFileById:id=>{assert.equal(id,'selected');return f;},getFolderById:()=>({getFiles:()=>{throw Error('rescanned');}})};
+  c.MimeType={CSV:'text/csv'};
+  c.marketingProcessReport_=file=>{processed.push(file.getId());return {state:'processed',failed:0};};
+  c.processCsvFiles=()=>assert.fail('unexpected CSV dispatch');
+  assert.equal(c.processNewPDFs({owner:'test'}).processed,1);
+  assert.deepEqual(processed,['selected']);
 });

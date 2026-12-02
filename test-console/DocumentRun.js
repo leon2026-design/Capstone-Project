@@ -59,7 +59,16 @@ function mosDocumentContext_() {
   return {p, input, output, db: SpreadsheetApp.openById(p.CONTACT_DATABASE_SPREADSHEET_ID),
     source: SpreadsheetApp.openById(p.SPREADSHEET_DATA_EXTRACTION)};
 }
-function mosDocumentInput_(ctx, selectedId, archived) {
+function mosDocumentInput_(ctx, selectedId, archived, scheduled) {
+  if (scheduled) {
+    const f = DriveApp.getFileById(selectedId);
+    const imported = JSON.parse(PropertiesService.getScriptProperties().getProperty('MA_REPORT_' + selectedId) || 'null')?.state === 'IMPORTED';
+    const inInput = mosDocumentParents_(f, ctx.p.PARSER_INPUT_FOLDER);
+    const inOutput = mosDocumentParents_(f, ctx.p.PARSER_OUTPUT_FOLDER);
+    mosDocumentRequire_(!f.isTrashed() && f.getMimeType() === 'application/pdf' &&
+      (archived ? inOutput : (inInput || (imported && inOutput))), 'QUEUED_PDF_MOVED_OR_CHANGED');
+    return f;
+  }
   const files = ctx.input.getFiles(); let selected = null;
   while (files.hasNext()) {
     const f = files.next(); if (f.isTrashed()) continue;
@@ -174,12 +183,17 @@ function mosDocumentSafeCode_(error) {
 }
 /** Start remains idempotent within the currently prepared document session. */
 function mosStartDocumentTest() {
+  return mosStartDocument_(null);
+}
+function mosStartDocument_(pickupId) {
   try {
     mosDocumentLock_(() => {
       const ctx = mosDocumentContext_();
       if (mosDocumentRead_()) return;
+      if (pickupId) mosRequirePickupItem_(pickupId);
+      else mosRequireManualSetup_();
       mosDocumentEmpty_(ctx);
-      const file = mosDocumentInput_(ctx);
+      const file = mosDocumentInput_(ctx, pickupId, false, !!pickupId);
       const master = ctx.db.getSheetByName('Master_Contacts') || ctx.db.insertSheet('Master_Contacts');
       if (!master.getLastRow()) master.getRange(1,1,1,MASTER_CONTACT_HEADERS.length).setValues([MASTER_CONTACT_HEADERS]);
       else indexRequiredHeaders(master.getDataRange().getDisplayValues()[0], MASTER_CONTACT_HEADERS, 'Master_Contacts');
@@ -187,7 +201,7 @@ function mosStartDocumentTest() {
         digest: marketingDigest_(file.getBlob().getBytes()), state: 'RUNNING', phase: 'EXTRACTION',
         platforms: djEnrichmentLiveSettings_(PropertiesService.getScriptProperties()).platforms,
         cohortDigest: '', lease: null, stalled: 0,
-        reviewEachBatch: ctx.p.MOS_DOCUMENT_REVIEW_EACH_BATCH === 'true',
+        scheduled: !!pickupId, reviewEachBatch: !pickupId && ctx.p.MOS_DOCUMENT_REVIEW_EACH_BATCH === 'true',
         createdAt: new Date().toISOString()});
     });
     return mosGetDocumentStatus();
@@ -209,17 +223,24 @@ function mosControlDocumentTest(action) {
   } catch (e) { return {ready: false, code: mosDocumentSafeCode_(e)}; }
 }
 function mosAdvanceDocumentTest(runId) {
+  return mosAdvanceDocument_(runId, null);
+}
+function mosAdvanceDocument_(runId, pickupId) {
   let owned = null;
   try {
     owned = mosDocumentLock_(() => {
       const ctx = mosDocumentContext_(), s = mosDocumentRead_();
+      if (pickupId) {
+        mosRequirePickupItem_(pickupId);
+        mosDocumentRequire_(s?.scheduled && s.documentId === pickupId, 'DOCUMENT_RUN_MISMATCH');
+      }
       mosDocumentRequire_(s && s.runId === runId, 'DOCUMENT_RUN_MISMATCH');
       if (s.state !== 'RUNNING') return null;
       if (s.lease) {
         if (s.lease.expiresAt > Date.now()) return null;
         s.state = 'PAUSED'; s.code = 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME'; s.lease = null; mosDocumentSave_(s); return null;
       }
-      const file = mosDocumentInput_(ctx, s.documentId, s.phase === 'RESEARCH');
+      const file = mosDocumentInput_(ctx, s.documentId, s.phase === 'RESEARCH', s.scheduled);
       mosDocumentRequire_(marketingDigest_(file.getBlob().getBytes()) === s.digest, 'DOCUMENT_CONTENT_CHANGED');
       const x = mosDocumentProgress_(ctx, s);
       if (s.phase === 'RESEARCH') {
@@ -236,7 +257,7 @@ function mosAdvanceDocumentTest(runId) {
       mosDocumentSave_(s); return s;
     });
     if (!owned) return mosGetDocumentStatus();
-    MOS_DOCUMENT_EXECUTION = {runId: owned.runId, leaseId: owned.lease.id};
+    MOS_DOCUMENT_EXECUTION = {runId: owned.runId, leaseId: owned.lease.id, pickupId: owned.scheduled ? owned.documentId : null};
     if (owned.phase === 'EXTRACTION') runMarketingAgent();
     else runDJEnrichmentLive();
     mosDocumentLock_(() => {
@@ -244,7 +265,7 @@ function mosAdvanceDocumentTest(runId) {
       mosDocumentRequire_(s.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');
       const x = mosDocumentProgress_(ctx, s);
       if (s.phase === 'EXTRACTION' && x.imported) {
-        mosDocumentInput_(ctx, s.documentId, true);
+        mosDocumentInput_(ctx, s.documentId, true, s.scheduled);
         mosDocumentRequire_(x.ids.length > 0, 'NO_IMPORTED_CONTACTS');
         mosDocumentFreeze_(ctx, s, x.ids);
         s.cohortDigest = mosDocumentDigest_(x.ids); s.phase = 'RESEARCH'; s.stalled = 0;
@@ -279,7 +300,7 @@ function mosDocumentBeforeRequest_(phase, model) {
   mosDocumentRequire_(MOS_DOCUMENT_EXECUTION && s?.state === 'RUNNING' && s.runId === MOS_DOCUMENT_EXECUTION.runId &&
     s.lease?.id === MOS_DOCUMENT_EXECUTION.leaseId && s.lease.expiresAt > Date.now(), 'DOCUMENT_CONTROLLER_REQUIRED');
   mosDocumentRequire_(phase.toUpperCase() === s.phase, 'DOCUMENT_PHASE_MISMATCH');
-  mosDocumentInput_(ctx, s.documentId, phase === 'research');
+  mosDocumentInput_(ctx, s.documentId, phase === 'research', s.scheduled);
   if (phase === 'research') {
     const ids = String(ctx.p.MA06_CONTACT_IDS || '').split(',').filter(Boolean);
     mosDocumentRequire_(ids.length > 0 && ids.length <= 5 && JSON.stringify(ids) === JSON.stringify(s.batch), 'RESEARCH_BATCH_CHANGED');
@@ -343,12 +364,17 @@ function mosGetNextDocumentSetup() {
 }
 /** Setup only, no extraction/search. The UI separately confirms Start afterwards. */
 function mosPrepareNextDocument(extraction, contacts, requestId, consent) {
+  return mosPrepareDocument_(extraction, contacts, requestId, consent, null);
+}
+function mosPrepareDocument_(extraction, contacts, requestId, consent, pickupId) {
   try {
     mosDocumentRequire_(consent === 'PREPARE_NEW_RUN' &&
       /^[a-f0-9-]{36}$/i.test(String(requestId)), 'NEW_DOCUMENT_CONFIRMATION_REQUIRED');
     const sourceId = mosDocumentSheetId_(extraction), dbId = mosDocumentSheetId_(contacts);
     return mosDocumentLock_(() => {
       const store = PropertiesService.getScriptProperties();
+      if (pickupId) mosRequirePickupItem_(pickupId);
+      else mosRequireManualSetup_();
       let pending = JSON.parse(store.getProperty('MOS_DOCUMENT_SWITCH') || 'null');
       const last = JSON.parse(store.getProperty('MOS_DOCUMENT_LAST_SWITCH') || 'null');
       if (!pending && last?.requestId === requestId) {

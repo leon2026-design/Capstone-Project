@@ -1,6 +1,6 @@
 # One real-document DEV test
 
-This controller processes one PDF using the existing Marketing Agent. It is separate from Node fixture regression tests and requires no local worker. It does not install triggers or execute from page load. The operator explicitly starts paid work from the page.
+This controller processes one PDF using the existing Marketing Agent. It is separate from Node fixture regression tests and requires no local worker. Start full document test starts the manual workflow. The separate daily pickup control enables a background scan of MOS DEV Input around 6 p.m. Eastern. It queues new PDFs and schedules successive processing and research batches without an open page. Turn off automation cancels future scheduled work.
 
 Approved experiment settings: five distinct contacts per invocation (some invocations may process fewer when time runs out), extraction effort `low`, research effort `medium`, no dollar cap. The whole document's eligible imported contacts are processed over successive invocations. Each contact can have multiple platform jobs; those are not separate contacts. Policy exclusions and unusable identities are recorded separately. Research completion does not imply identity verification, independent factual correctness, or that a profile was found. Human review/publication policy is unchanged.
 

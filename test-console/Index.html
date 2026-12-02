@@ -15,6 +15,10 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <p><label>New contacts spreadsheet <input id="next-contacts" type="text" size="55"></label></p>
 <button id="next-document">Prepare next document</button><p id="next-document-status" role="status">Preparation does not start paid work. New demos pause after each research batch of up to five contacts.</p>
 </section>
+<section class="service"><h2>Daily report pickup</h2>
+<p>Check MOS DEV Input around 6 p.m. Eastern. Each queued PDF gets its own extraction and contacts sheets. Paid research runs in the background.</p>
+<button id="daily-on" disabled>Enable daily pickup at 6 p.m.</button><button id="daily-off" disabled>Turn off automation</button>
+<p id="daily-status" role="status">Reading schedule…</p></section>
 <details id="developer-tests"><summary>Developer regression checks (fixtures)</summary>
 <p id="readiness" role="status">Checking development setup…</p><p id="worker" role="status">Checking test worker…</p>
 <label for="mode">Test depth </label><select id="mode"><option value="quick">Quick — focused fixtures, Chromium</option><option value="full">Full — complete suites, three browsers</option></select>
@@ -88,4 +92,19 @@ el('next-document').addEventListener('click',()=>{
     .mosPrepareNextDocument(el('next-extraction').value,el('next-contacts').value,nextRequestId,'PREPARE_NEW_RUN');
 });
 documentStatus();nextSetup();setInterval(documentStatus,15000);
+function pickupRpc() {
+  el('daily-on').disabled = el('daily-off').disabled = true;
+  return google.script.run.withSuccessHandler(state => {
+    el('daily-on').disabled = state.enabled;
+    el('daily-off').disabled = !state.enabled;
+    el('daily-status').textContent = (state.enabled ? 'Daily pickup is on. ' : 'Daily pickup is off. ') + state.message;
+  }).withFailureHandler(error => {
+    el('daily-status').textContent = (error.message || 'Schedule unavailable.') + ' Reload to check.';
+  });
+}
+el('daily-on').onclick = () => {
+  if (confirm('Schedule paid extraction and research for every PDF picked up from MOS DEV Input, with no dollar cap? Each report uses fresh DEV spreadsheets.')) pickupRpc().mosSetDailyPickup(true);
+};
+el('daily-off').onclick = () => pickupRpc().mosSetDailyPickup(false);
+pickupRpc().mosGetPickupStatus();
 </script></body></html>

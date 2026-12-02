@@ -36,10 +36,13 @@ function processNewPDFs(run) {
   try {
     const folder = DriveApp.getFolderById(PARSER_INPUT_FOLDER);
     const targetFolder = DriveApp.getFolderById(PARSER_OUTPUT_FOLDER);
-    const files = folder.getFiles();
+    const pickupId = typeof MOS_DOCUMENT_EXECUTION !== 'undefined' && MOS_DOCUMENT_EXECUTION?.pickupId;
+    let selected = pickupId ? DriveApp.getFileById(pickupId) : null;
+    const files = selected ? null : folder.getFiles();
     const stats = {processed: 0, pending: 0, blocked: 0, failed: 0, unsupported: 0, deferred: false};
-    while (files.hasNext()) {
-      const file = files.next();
+    while (selected || (files && files.hasNext())) {
+      const file = selected || files.next();
+      selected = null;
       try {
         const type = file.getMimeType();
         const word = ["application/msword",
@@ -59,7 +62,7 @@ function processNewPDFs(run) {
       }
     }
     // Preserve the existing standalone CSV extraction, without a second contact import.
-    try { processCsvFiles(folder, targetFolder); } catch (error) {
+    try { if (!pickupId) processCsvFiles(folder, targetFolder); } catch (error) {
       stats.failed++;
       logMarketingFailure_("CSV", PARSER_INPUT_FOLDER, error);
     }

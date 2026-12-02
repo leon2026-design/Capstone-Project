@@ -1,2 +1,5 @@
 # Local test receipts may contain private sample diagnostics; never commit them.
 /.suite-results/
+
+# Private Apps Script deployment checkout.
+/test-console/mos-dev-live/
