@@ -19,6 +19,7 @@
 
   let config, files = new Map(), active = null, prepared = null;
   let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
+  let livePanel, liveConfirm, liveButton;
   const profileKey = 'mos.mediabase.submitter-profile.v1';
   const commonFields = ['submitterName', 'email', 'company', 'phone', 'reviewerName'];
   let savedProfile = null;
@@ -76,6 +77,8 @@
 
   function resetPreview() {
     prepared = null;
+    if (livePanel) livePanel.hidden = true;
+    if (liveConfirm) liveConfirm.checked = false;
     if (frame) {
       frame.hidden = true;
       frame.src = 'about:blank';
@@ -107,6 +110,8 @@
     get('confirmMissingIsrc').required = absent;
     if (!absent) get('confirmMissingIsrc').checked = false;
     prepare.disabled = busy || active?.result?.status !== 'PASSED';
+    if (liveConfirm) liveConfirm.disabled = busy;
+    if (liveButton) liveButton.disabled = busy || !prepared || !liveConfirm.checked;
   }
 
   function resultsChanged(rows) {
@@ -230,6 +235,24 @@
     frame.title = 'Prepared local Mediabase form';
     frame.setAttribute('sandbox', 'allow-same-origin');
     frame.hidden = true;
+
+    livePanel = add(panel, 'section');
+    livePanel.id = 'live-preview-options';
+    livePanel.hidden = true;
+    add(livePanel, 'h3', 'Optional: preview the actual Mediabase form');
+    panel.insertBefore(livePanel, previewHeading);
+    add(livePanel, 'p', 'Opens a separate locked browser window. Only reviewed text and declarations are filled. Audio is not attached; nothing is submitted. Site scripts and validation are disabled. The window closes after 10 minutes or when this server stops.');
+    const liveLabel = add(livePanel, 'label');
+    liveConfirm = add(liveLabel, 'input');
+    liveConfirm.type = 'checkbox';
+    liveConfirm.id = 'confirm-live-preview';
+    liveLabel.append(document.createTextNode(' Open a text-only preview of the public Mediabase form for this reviewed recording.'));
+    liveButton = add(livePanel, 'button', 'Open live text preview');
+    liveButton.type = 'button';
+    liveButton.id = 'open-live-preview';
+    liveButton.disabled = true;
+    liveConfirm.addEventListener('change', refreshControls);
+    liveButton.addEventListener('click', openLivePreview);
 
     form.addEventListener('input', event => {
       resetPreview();
@@ -384,6 +407,7 @@
       }
 
       prepared = { ...result, verification: check };
+      livePanel.hidden = false;
       frame.hidden = false;
       document.getElementById('prepared-heading').hidden = false;
       message.textContent =
@@ -393,6 +417,33 @@
       resetPreview();
       message.textContent = error.message || 'Local preparation failed.';
     } finally {
+      config.setBusy(false);
+    }
+  }
+
+  async function openLivePreview() {
+    if (config.isBusy() || !prepared || !liveConfirm.checked) return;
+    const snapshot = prepared;
+    config.setBusy(true);
+    message.textContent = 'Opening the public form in a locked text-only browser…';
+    try {
+      const response = await fetch('/api/live-form-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Intake-Token': config.token },
+        body: JSON.stringify({ previewId: snapshot.previewId, confirmTextPreview: true })
+      });
+      const result = await response.json();
+      if (!response.ok || result.status !== 'LIVE_TEXT_PREVIEW_VERIFIED') {
+        throw Error(result.error === 'LIVE_PREVIEW_DISABLED'
+          ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
+          : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
+      }
+      prepared.livePreview = result;
+      message.textContent = 'Actual Mediabase form opened and text checked. No audio attached; upload and submission remain disabled. This does not prove site validation or acceptance.';
+    } catch (error) {
+      message.textContent = error.message || 'Live preview could not open.';
+    } finally {
+      liveConfirm.checked = false;
       config.setBusy(false);
     }
   }
