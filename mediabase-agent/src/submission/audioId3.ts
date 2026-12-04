@@ -30,6 +30,37 @@ function syncSafeBytes(size: number): Buffer {
   return Buffer.from([(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]);
 }
 
+/** Strict four-digit year only; never collapse a date or timestamp to its year. */
+function plainYearFrame(frame: Frame): string | null {
+  if (frame.flags !== 0 || frame.body.length < 5) return null;
+  const encoding = frame.body[0];
+  let data = frame.body.subarray(1);
+  let value: string;
+  if (encoding === 0 || encoding === 3) {
+    value = data.toString(encoding === 0 ? "latin1" : "utf8");
+  } else if (encoding === 1 || encoding === 2) {
+    let bigEndian = encoding === 2;
+    if (encoding === 1) {
+      if (data[0] === 0xff && data[1] === 0xfe) bigEndian = false;
+      else if (data[0] === 0xfe && data[1] === 0xff) bigEndian = true;
+      else return null;
+      data = data.subarray(2);
+    }
+    if (data.length % 2 !== 0) return null;
+    value = (bigEndian ? Buffer.from(data).swap16() : data).toString("utf16le");
+  } else return null;
+  return /^(?!0000)[0-9]{4}\0?$/.test(value) ? value.slice(0, 4) : null;
+}
+
+/** Compatibility exception for one legacy TYER plus one TDRC in ID3v2.4. */
+function matchingLegacyYearPair(version: 3 | 4, frames: Frame[]): boolean {
+  if (version !== 4 || frames.length !== 2 ||
+      new Set(frames.map(frame => frame.id)).size !== 2 ||
+      !frames.every(frame => frame.id === "TYER" || frame.id === "TDRC")) return false;
+  const year = plainYearFrame(frames[0]);
+  return year !== null && plainYearFrame(frames[1]) === year;
+}
+
 function parseId3(bytes: Buffer): ParsedTag {
   if (bytes.length < 3 || bytes.toString("latin1", 0, 3) !== "ID3") {
     return { version: 3, end: 0, frames: [], padding: Buffer.alloc(0) };
@@ -61,7 +92,7 @@ function parseId3(bytes: Buffer): ParsedTag {
   for (const [field, ids] of Object.entries(FIELD_FRAMES) as Array<[AudioTagField, readonly string[]]>) {
     if (field === "comments") continue;
     const matching = frames.filter((frame) => ids.includes(frame.id));
-    if (matching.length > 1) {
+    if (matching.length > 1 && !(field === "year" && matchingLegacyYearPair(version, matching))) {
       throw new AudioTagFormatError("DUPLICATE_ID3_FRAME", field, "A mapped ID3 field has multiple frames.");
     }
     if (matching.some((frame) => frame.flags !== 0)) {
