@@ -58,7 +58,7 @@ test('MLC demo creates the linked example and downloads only when an approved ba
     }});
     (window as any).google = {script:{run:client()}};
   });
-  await page.goto(pathToFileURL(resolve(__dirname,'../../test-console/MlcDev.html')).href);
+  await page.goto(pathToFileURL(resolve(__dirname,'../../test-console/MlcDevPage.html')).href);
   await page.getByRole('button',{name:'Create example Sheet'}).click();
   await expect(page.getByRole('link',{name:'Open example Sheet'})).toHaveAttribute('href', /spreadsheets\/d\/test/);
   await expect(page.locator('#count')).toContainText('1 of 1 works ready');

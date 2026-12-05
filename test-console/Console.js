@@ -69,7 +69,7 @@ function mosGetSetupStatus() {
 
 function doGet(e) {
   const mlc = e?.parameter?.workflow === 'mlc';
-  const page = HtmlService.createTemplateFromFile(mlc ? 'MlcDev' : 'Index');
+  const page = HtmlService.createTemplateFromFile(mlc ? 'MlcDevPage' : 'Index');
   page.appUrl = ScriptApp.getService().getUrl() || '';
   return page.evaluate().setTitle(mlc ? 'MLC Works — MOS DEV' : 'Music Operations Suite — DEV Test Console');
 }

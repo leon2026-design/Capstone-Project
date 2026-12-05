@@ -146,7 +146,7 @@ test('HTML service serves static setup and browser renders with textContent', ()
   t.c.ScriptApp = {getService: () => ({getUrl: () => 'https://script.google.com/macros/s/test/exec'})};
   t.c.HtmlService = {createTemplateFromFile: name => {file = name;return {evaluate: () => ({setTitle: title => ({title})})};}};
   assert.ok(t.c.doGet().title.includes('DEV'));assert.equal(file, 'Index');
-  assert.ok(t.c.doGet({parameter:{workflow:'mlc'}}).title.includes('MLC Works'));assert.equal(file, 'MlcDev');
+  assert.ok(t.c.doGet({parameter:{workflow:'mlc'}}).title.includes('MLC Works'));assert.equal(file, 'MlcDevPage');
   const html = fs.readFileSync(path.join(__dirname, '../test-console/Index.html'), 'utf8');
   assert.ok(html.includes('textContent'));assert.ok(!html.includes('innerHTML'));
   assert.ok(html.includes("mosRunWorkflow('offline.demo')"));
