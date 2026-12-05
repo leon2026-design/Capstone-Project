@@ -75,7 +75,7 @@ export async function snapshotMediabaseForm(page: Page) {
   });
 }
 
-export const MEDIABASE_FIELD_NAMES: Readonly<Record<string, string>> = {
+const FIELD_NAMES: Record<string, string> = {
   Name: "submitterName", Company: "company", Phone: "phone", Email: "email",
   RememberMe: "rememberInformation", ExactArtist: "artist", FeaturedArtist: "featuredArtist",
   ExactTitle: "title", MixVersion: "version", TrackIsrc: "isrc", LabelListing: "label",
@@ -97,12 +97,12 @@ export function compareInspectionWithMock(live: FormSnapshot, mock: FormSnapshot
     fileConstraints: fields.filter(f => f.type === "file").map(f => ({ accept: f.accept, multiple: f.multiple }))
   });
   return { liveForm: live.form, mockForm: mock.form,
-    fields: Object.entries(MEDIABASE_FIELD_NAMES).map(([liveName, mockName]) => {
+    fields: Object.entries(FIELD_NAMES).map(([liveName, mockName]) => {
       const liveFields = live.fields.filter(f => f.name === liveName);
       const mockFields = mock.fields.filter(f => f.name === mockName);
       return { liveName, mockName, missingLive: !liveFields.length, missingMock: !mockFields.length,
         live: describe(liveFields), mock: describe(mockFields) };
     }),
-    unmappedLiveNames: [...new Set(live.fields.map(f => f.name))].filter(n => n && !(n in MEDIABASE_FIELD_NAMES)),
+    unmappedLiveNames: [...new Set(live.fields.map(f => f.name))].filter(n => n && !(n in FIELD_NAMES)),
     caution: "Observed markup differences; not proof of live validation or submission compatibility." };
 }

@@ -19,6 +19,7 @@
 
   let config, files = new Map(), active = null, prepared = null;
   let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
+  let livePanel, liveConfirm, liveButton;
   const profileKey = 'mos.mediabase.submitter-profile.v1';
   const commonFields = ['submitterName', 'email', 'company', 'phone', 'reviewerName'];
   let savedProfile = null;
@@ -76,14 +77,14 @@
 
   function resetPreview() {
     prepared = null;
+    if (livePanel) livePanel.hidden = true;
+    if (liveConfirm) liveConfirm.checked = false;
     if (frame) {
       frame.hidden = true;
       frame.src = 'about:blank';
     }
     const heading = document.getElementById('prepared-heading');
     if (heading) heading.hidden = true;
-    const liveControls = document.getElementById('live-form-controls');
-    if (liveControls) liveControls.hidden = true;
   }
 
   function selectionChanged(next) {
@@ -109,6 +110,8 @@
     get('confirmMissingIsrc').required = absent;
     if (!absent) get('confirmMissingIsrc').checked = false;
     prepare.disabled = busy || active?.result?.status !== 'PASSED';
+    if (liveConfirm) liveConfirm.disabled = busy;
+    if (liveButton) liveButton.disabled = busy || !prepared || !liveConfirm.checked;
   }
 
   function resultsChanged(rows) {
@@ -146,6 +149,7 @@
     const heading = add(panel, 'h2', '2. Review this recording');
     heading.id = 'form-workflow-title';
     add(panel, 'p', row.relativePath).className = 'selected-file-name';
+    if (m.year) add(panel, 'p', 'Recording year from tags: ' + m.year);
     add(panel, 'p',
       'Values read from tags are starting points, not confirmed facts. Review the exact recording and version. This step fills a local mock form only.');
 
@@ -233,17 +237,23 @@
     frame.setAttribute('sandbox', 'allow-same-origin');
     frame.hidden = true;
 
-    const liveControls = add(panel, 'div');
-    liveControls.id = 'live-form-controls';
-    liveControls.hidden = true;
-    const liveButton = add(liveControls, 'button', 'Preview on live Mediabase');
+    livePanel = add(panel, 'section');
+    livePanel.id = 'live-preview-options';
+    livePanel.hidden = true;
+    add(livePanel, 'h3', 'Optional: preview the actual Mediabase form');
+    panel.insertBefore(livePanel, previewHeading);
+    add(livePanel, 'p', 'Opens a separate locked browser window. Only reviewed text and declarations are filled. Audio is not attached; nothing is submitted. Site scripts and validation are disabled. The window closes after 10 minutes or when this server stops.');
+    const liveLabel = add(livePanel, 'label');
+    liveConfirm = add(liveLabel, 'input');
+    liveConfirm.type = 'checkbox';
+    liveConfirm.id = 'confirm-live-preview';
+    liveLabel.append(document.createTextNode(' Open a text-only preview of the public Mediabase form for this reviewed recording.'));
+    liveButton = add(livePanel, 'button', 'Open live text preview');
     liveButton.type = 'button';
-    liveButton.id = 'preview-live-form';
-    liveButton.addEventListener('click', previewLiveForm);
-    add(liveControls, 'p', 'Opens the real form in a separate browser for review with submission disabled and the audio field empty.');
-    const liveStatus = add(liveControls, 'p');
-    liveStatus.id = 'live-form-status';
-    liveStatus.setAttribute('role', 'status');
+    liveButton.id = 'open-live-preview';
+    liveButton.disabled = true;
+    liveConfirm.addEventListener('change', refreshControls);
+    liveButton.addEventListener('click', openLivePreview);
 
     form.addEventListener('input', event => {
       resetPreview();
@@ -398,9 +408,9 @@
       }
 
       prepared = { ...result, verification: check };
+      livePanel.hidden = false;
       frame.hidden = false;
       document.getElementById('prepared-heading').hidden = false;
-      document.getElementById('live-form-controls').hidden = false;
       message.textContent =
         'Local form filled and independently checked, including the attached audio hash. Nothing submitted. Audio tags are unchanged; production readiness is not approved.';
       frame.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -412,34 +422,30 @@
     }
   }
 
-  async function previewLiveForm() {
-    if (!prepared || config.isBusy()) return;
-    const button = document.getElementById('preview-live-form');
-    const status = document.getElementById('live-form-status');
+  async function openLivePreview() {
+    if (config.isBusy() || !prepared || !liveConfirm.checked) return;
+    const snapshot = prepared;
     config.setBusy(true);
-    button.disabled = true;
-    status.textContent = 'Opening the live Mediabase form…';
+    message.textContent = 'Opening the public form in a locked text-only browser…';
     try {
-      const response = await fetch('/api/preview-live-form', {
+      const response = await fetch('/api/live-form-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Intake-Token': config.token },
-        body: JSON.stringify({ previewId: prepared.previewId })
+        body: JSON.stringify({ previewId: snapshot.previewId, confirmTextPreview: true })
       });
       const result = await response.json();
-      if (!response.ok || result.verified !== true) {
-        if (result.error === 'LIVE_TEXT_TOO_LONG') {
-          const label = labels.find(([name]) => name === result.field)?.[1] || 'A reviewed field';
-          throw Error(label + ' is too long for Mediabase. Shorten it in the review, then verify and preview again.');
-        }
-        const code = result.error || 'LIVE_PREVIEW_UNAVAILABLE';
-        throw Error('Live preview could not open: ' + code + '. Review the local form or prepare it again.');
+      if (!response.ok || result.status !== 'LIVE_TEXT_PREVIEW_VERIFIED') {
+        throw Error(result.error === 'LIVE_PREVIEW_DISABLED'
+          ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
+          : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
       }
-      status.textContent = 'The live form opened and the reviewed values were checked. Close the preview window when finished.';
+      prepared.livePreview = result;
+      message.textContent = 'Actual Mediabase form opened and text checked. No audio attached; upload and submission remain disabled. This does not prove site validation or acceptance.';
     } catch (error) {
-      status.textContent = error.message || 'Live preview could not open.';
+      message.textContent = error.message || 'Live preview could not open.';
     } finally {
+      liveConfirm.checked = false;
       config.setBusy(false);
-      button.disabled = false;
     }
   }
 

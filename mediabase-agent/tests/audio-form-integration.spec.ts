@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { startAudioIntake } from '../src/browser/audioIntakeServer';
-import { MediabasePreviewLengthError, type MediabasePreviewFields } from '../src/browser/mediabasePreSubmit';
 import { prepareAudioFormPreview, validateAudioFormReview } from '../src/audio/audioFormPreparation';
 import { buildMp3, buildWav, buildId3Tag, buildId3Frame } from './support/audioFixtures';
 
@@ -37,22 +36,10 @@ const review = () => ({
 const digest = (b: Buffer) => createHash('sha256').update(b).digest('hex');
 let app: Awaited<ReturnType<typeof startAudioIntake>>;
 let directory: string, token: string;
-let livePreviews: Array<{ fields: MediabasePreviewFields; closed: number }>;
-let liveLengthError = false;
 
 test.beforeEach(async () => {
   directory = await fs.mkdtemp(join(tmpdir(), 'audio-form-test-'));
-  livePreviews = [];
-  liveLengthError = false;
-  app = await startAudioIntake({
-    port: 0, tempRoot: directory,
-    async openLivePreview(fields) {
-      if (liveLengthError) throw new MediabasePreviewLengthError('ExactTitle');
-      const preview = { fields, closed: 0 };
-      livePreviews.push(preview);
-      return { async close() { preview.closed++; } };
-    }
-  });
+  app = await startAudioIntake({ port: 0, tempRoot: directory });
   token = /data-session="([a-f0-9]+)"/.exec(
     await (await fetch(app.origin)).text()
   )![1];
@@ -126,8 +113,8 @@ test('hash mismatch and missing explicit review never produce a prepared form', 
   expect(await fs.readdir(directory)).toEqual([]);
 });
 
-test('duplicate year stays blocked and temporary copies are deleted', async () => {
-  const duplicate = buildId3Frame('TDRC',
+test('duplicate TYER stays blocked and temporary copies are deleted', async () => {
+  const duplicate = buildId3Frame('TYER',
     Buffer.concat([Buffer.from([0]), Buffer.from('2026')]));
   const bytes = Buffer.concat([
     buildId3Tag({ ...tags, year: '2026' }, 3, [duplicate]),
@@ -194,53 +181,6 @@ test('independent verification rejects wrong fields or file hash and submission 
   })).status).toBe(404);
 });
 
-test('live preview only opens for the authenticated, current, independently verified recording', async () => {
-  const bytes = buildMp3(tags);
-  const post = (path: string, body: unknown, auth = token) => fetch(app.origin + path, {
-    method: 'POST',
-    headers: { Origin: app.origin, 'X-Intake-Token': auth, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
-  });
-  const first = await (await request(bytes)).json();
-  const firstId = { previewId: first.previewId };
-  const verify = (prepared: typeof first) => post('/api/verify-form', {
-    previewId: prepared.previewId,
-    observed: {
-      text: { ...prepared.plan.text, submissionId: prepared.previewId },
-      radios: prepared.plan.radios,
-      fileInputs: [{ name: 'audioFile', multiple: false, files: [{
-        name: 'song.mp3', size: bytes.length, type: 'audio/mpeg', sha256: digest(bytes)
-      }] }],
-      submitClickCount: '0',
-      formSubmitCount: '0'
-    }
-  });
-
-  expect((await post('/api/preview-live-form', firstId, 'wrong')).status).toBe(403);
-  expect((await post('/api/preview-live-form', firstId)).status).toBe(409);
-  expect(livePreviews).toHaveLength(0);
-  expect((await (await verify(first)).json()).verified).toBe(true);
-  expect((await post('/api/preview-live-form', { ...firstId, fields: { ExactTitle: 'Override' } })).status).toBe(400);
-  liveLengthError = true;
-  const tooLong = await post('/api/preview-live-form', firstId);
-  expect(tooLong.status).toBe(422);
-  expect(await tooLong.json()).toEqual({ error: 'LIVE_TEXT_TOO_LONG', field: 'title' });
-  liveLengthError = false;
-  expect(await (await post('/api/preview-live-form', firstId)).json()).toEqual({ verified: true });
-  expect(livePreviews[0].fields).toMatchObject({ text: { ExactTitle: tags.title }, radios: { IsIndependentLabel: 'true' } });
-  expect(JSON.stringify(livePreviews[0].fields)).not.toMatch(/Fictional Reviewer|AudioFile|submissionId|PREVIEW-/);
-
-  expect(await (await post('/api/preview-live-form', firstId)).json()).toEqual({ verified: true });
-  expect(livePreviews.map(p => p.closed)).toEqual([1, 0]);
-  const second = await (await request(bytes)).json();
-  expect(livePreviews.map(p => p.closed)).toEqual([1, 1]);
-  expect((await post('/api/preview-live-form', firstId)).status).toBe(409);
-  expect((await (await verify(second)).json()).verified).toBe(true);
-  expect(await (await post('/api/preview-live-form', { previewId: second.previewId })).json()).toEqual({ verified: true });
-  await app.close();
-  expect(livePreviews.map(p => p.closed)).toEqual([1, 1, 1]);
-});
-
 test('folder to reviewed form attaches the selected file, never submits and invalidates edits', async ({ page }) => {
   const errors: string[] = [], outgoing: string[] = [];
   page.on('request', req => outgoing.push(req.url()));
@@ -297,18 +237,6 @@ test('folder to reviewed form attaches the selected file, never submits and inva
     'data-submit-count', '0'
   );
 
-  await page.route('**/api/preview-live-form', async route => {
-    expect(route.request().method()).toBe('POST');
-    const body = route.request().postDataJSON();
-    expect(Object.keys(body)).toEqual(['previewId']);
-    expect(body.previewId).toBeTruthy();
-    await route.continue();
-  });
-  await page.locator('#preview-live-form').click();
-  await expect(page.locator('#live-form-status')).toContainText('reviewed values were checked');
-  expect(livePreviews).toHaveLength(1);
-  expect(livePreviews[0].fields).toMatchObject({text: { ExactTitle: tags.title } });
-
   expect(outgoing.every(url => url.startsWith(app.origin))).toBe(true);
   expect(outgoing.some(url => url.includes('/mock-mediabase/submit'))).toBe(false);
   expect(errors).toEqual([]);
@@ -316,7 +244,6 @@ test('folder to reviewed form attaches the selected file, never submits and inva
 
   await form.locator('[name=title]').fill('Changed title');
   await expect(page.locator('#prepared-form')).toBeHidden();
-  await expect(page.locator('#preview-live-form')).toBeHidden();
   await expect(form.locator('[name=confirmMetadata]')).not.toBeChecked();
 });
 

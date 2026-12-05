@@ -16,6 +16,35 @@ const FIELD_FRAMES: Partial<Record<AudioTagField, readonly string[]>> = {
   albumArtist: ["TPE2"], comments: ["COMM"]
 };
 
+function decodeYearFrame(frame: Frame): string {
+  const [encoding] = frame.body;
+  const bytes = frame.body.subarray(1);
+  if (encoding === 0) return bytes.toString("latin1").replace(/\0$/, "");
+  if (encoding === 1 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder("utf-16le", { fatal: true }).decode(bytes).replace(/\0$/, "");
+  }
+  if (encoding === 2 || (encoding === 1 && bytes[0] === 0xfe && bytes[1] === 0xff)) {
+    return new TextDecoder("utf-16be", { fatal: true }).decode(bytes).replace(/\0$/, "");
+  }
+  if (encoding === 3) return new TextDecoder("utf-8", { fatal: true }).decode(bytes).replace(/\0$/, "");
+  return "";
+}
+
+function readRecordingYearPair(frames: Frame[]): { year: string; time: string } | undefined {
+  if (frames.length !== 2) return;
+  const legacy = frames.find((frame) => frame.id === "TYER");
+  const modern = frames.find((frame) => frame.id === "TDRC");
+  if (!legacy || !modern) return;
+  try {
+    const year = decodeYearFrame(legacy);
+    const time = decodeYearFrame(modern);
+    if (/^\d{4}$/.test(year) && time.trim() === time &&
+        /^\d{4}(?:-\d{2}(?:-\d{2}(?:T\d{2}(?::\d{2}(?::\d{2})?)?)?)?)?$/.test(time)) return { year, time };
+  } catch {
+    return;
+  }
+}
+
 function syncSafeNumber(bytes: Buffer): number {
   if (bytes.length !== 4 || [...bytes].some((byte) => (byte & 0x80) !== 0)) {
     throw new AudioTagFormatError("MALFORMED_ID3", null, "Invalid ID3 sync-safe size.");
@@ -61,11 +90,11 @@ function parseId3(bytes: Buffer): ParsedTag {
   for (const [field, ids] of Object.entries(FIELD_FRAMES) as Array<[AudioTagField, readonly string[]]>) {
     if (field === "comments") continue;
     const matching = frames.filter((frame) => ids.includes(frame.id));
-    if (matching.length > 1) {
-      throw new AudioTagFormatError("DUPLICATE_ID3_FRAME", field, "A mapped ID3 field has multiple frames.");
-    }
     if (matching.some((frame) => frame.flags !== 0)) {
       throw new AudioTagFormatError("UNSUPPORTED_ID3_FRAME", field, "A mapped ID3 frame uses unsupported flags.");
+    }
+    if (matching.length > 1 && !(field === "year" && readRecordingYearPair(matching))) {
+      throw new AudioTagFormatError("DUPLICATE_ID3_FRAME", field, "A mapped ID3 field has multiple frames.");
     }
   }
   return { version, end, frames, padding };
@@ -122,9 +151,13 @@ export function readId3Values(bytes: Buffer, requireTagOnly = false): AudioTagVa
   }
   if (!parsed.end) return {};
   const tags = NodeID3.read(bytes.subarray(0, parsed.end));
+  const pair = readRecordingYearPair(parsed.frames.filter((frame) => FIELD_FRAMES.year!.includes(frame.id)));
+  const currentYear = new Date().getFullYear();
+  const recordingYear = pair && Number(pair.time.slice(0, 4)) < currentYear && Number(pair.year) >= currentYear
+    ? pair.year : pair?.time ?? tags.recordingTime ?? tags.year;
   const values: AudioTagValues = {
     title: tags.title, artist: tags.artist, album: tags.album, isrc: tags.ISRC,
-    version: tags.subtitle, genre: tags.genre, year: tags.recordingTime ?? tags.year,
+    version: tags.subtitle, genre: tags.genre, year: recordingYear,
     albumArtist: tags.performerInfo, comments: tags.comment?.text
   };
   for (const [field, value] of Object.entries(values) as Array<[AudioTagField, string | undefined]>) {
@@ -158,7 +191,7 @@ export async function readId3v1Values(bytes: Buffer): Promise<AudioTagValues> {
 }
 
 function equalTag(field: AudioTagField, left: string, right: string): boolean {
-  if (field === "year") return left.slice(0, 4) === right;
+  if (field === "year") return left === right || left.slice(0, 4) === right;
   const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase();
   return normalize(left) === normalize(right);
 }
