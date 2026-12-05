@@ -149,7 +149,8 @@ export async function prepareAudioFormPreview(file: string, relativePath: string
     review: {
       reviewerName: r.reviewerName.trim(),
       reviewedAt: new Date().toISOString(),
-      audioSha256: sha256
+      audioSha256: sha256,
+      recordingYear: check.recordingYear ?? null
     },
     plan: expectedFormState(approved, upload, id),
     attachmentKind: "UNCHANGED_VERIFIED_LOCAL_COPY",
