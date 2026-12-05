@@ -2,12 +2,12 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { createHash, randomBytes } from "node:crypto";
 import { promises as fs, createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve, extname, dirname } from "node:path";
+import { join, resolve, extname, dirname, basename } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
 
-import { createLiveFormPreview, type LiveFormPreview } from "./mediabaseLivePreview";
+import { createLiveFormPreview, type LiveFormPreview, type LivePreviewAudio } from "./mediabaseLivePreview";
 import { compareFormState, type ExpectedFormState, type ObservedFormState } from "../submission/formPreflight";
 import { validateAudioFormReview, type AudioFormReview } from "../audio/audioFormPreparation";
 
@@ -38,6 +38,21 @@ export function validateIntakeRequest(value: unknown): IntakeRequest {
     throw Error("INVALID_FILE_SELECTION");
   }
   return v;
+}
+
+async function writeVerifiedCopy(req: IncomingMessage, path: string, expected: { size: number; sha256: string }) {
+  let bytes = 0;
+  const hash = createHash("sha256");
+  const meter = new Transform({
+    transform(chunk, _encoding, callback) {
+      bytes += chunk.length;
+      if (bytes > expected.size) return callback(Error("UPLOAD_SIZE_MISMATCH"));
+      hash.update(chunk);
+      callback(null, chunk);
+    }
+  });
+  await pipeline(req, meter, createWriteStream(path, { flags: "wx", mode: 0o600 }));
+  if (bytes !== expected.size || hash.digest("hex") !== expected.sha256) throw Error("UPLOAD_INTEGRITY_FAILED");
 }
 
 async function runInspection(file: string, mbRoot: string, review?: AudioFormReview, relativePath?: string): Promise<unknown> {
@@ -107,11 +122,20 @@ export async function startAudioIntake(options: {
   let origin = "", busy = false, fileCount = 0, sessionBytes = 0;
   const pending = new Set<Promise<void>>();
   const temporaryDirectories = new Set<string>();
+  const makeTemporaryDirectory = async () => {
+    const directory = await fs.mkdtemp(join(options.tempRoot ?? tmpdir(), "mos-intake-copy-"));
+    temporaryDirectories.add(directory);
+    return directory;
+  };
+  const removeTemporaryDirectory = async (directory: string) => {
+    await fs.rm(directory, { recursive: true, force: true });
+    temporaryDirectories.delete(directory);
+  };
   let closing = false;
   const livePreview = options.livePreview ??
     (process.env.MEDIABASE_LIVE_FORM_PREVIEW === "true" ? createLiveFormPreview() : undefined);
-  let liveBusy = false;
-  const previews = new Map<string, { plan: ExpectedFormState; expires: number; verified: boolean }>();
+  let liveBusy = false, latestPreparedId = "";
+  const previews = new Map<string, { plan: ExpectedFormState; expires: number; verified: boolean; recordingYear: string | null }>();
   const expiryTimer = setInterval(() => {
     for (const [id, item] of previews) if (item.expires < Date.now()) previews.delete(id);
   }, 60_000);
@@ -167,9 +191,46 @@ export async function startAudioIntake(options: {
         return json(res, 403, { error: "SESSION_REQUIRED" });
       }
       if (!livePreview) return json(res, 409, { error: "LIVE_PREVIEW_DISABLED" });
-      if (liveBusy) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
+      if (liveBusy || busy) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
       liveBusy = true;
+      let audio: LivePreviewAudio | undefined;
+      let opened = false;
       try {
+        if (req.headers["content-type"] === "application/octet-stream") {
+          const id = req.headers["x-live-preview-id"];
+          if (req.headers["x-confirm-audio-preview"] !== "true" || typeof id !== "string") {
+            return json(res, 400, { error: "EXPLICIT_LIVE_PREVIEW_REQUIRED" });
+          }
+          const saved = previews.get(id);
+          const upload = saved?.plan.upload;
+          if (id !== latestPreparedId || !saved?.verified || saved.expires <= Date.now() || !upload) {
+            return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
+          }
+          const name = upload.fileName;
+          if (name !== basename(name) || /[\\/:*?"<>|\x00-\x1f\x7f]/.test(name) ||
+              /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])\./i.test(name) ||
+              ![".mp3", ".wav", ".wave"].includes(extname(name).toLowerCase()) ||
+              Number(req.headers["content-length"]) !== upload.size ||
+              upload.size <= 0 || upload.size > INTAKE_LIMITS.maxFileBytes) {
+            return json(res, 400, { error: "INVALID_FILE_SELECTION" });
+          }
+          if (fileCount >= INTAKE_LIMITS.maxFiles || sessionBytes + upload.size > INTAKE_LIMITS.maxSessionBytes) {
+            return json(res, 413, { error: "SESSION_LIMIT_RESTART_REQUIRED" });
+          }
+          fileCount++;
+          sessionBytes += upload.size;
+          const directory = await makeTemporaryDirectory();
+          audio = { path: join(directory, name), recordingYear: saved.recordingYear,
+            remove: () => removeTemporaryDirectory(directory) };
+          await writeVerifiedCopy(req, audio.path, upload);
+          if (closing || !saved.verified || saved.expires <= Date.now()) {
+            return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
+          }
+          const result = await livePreview.open(structuredClone(saved.plan), audio);
+          if (result.status !== "LIVE_AUDIO_PREVIEW_VERIFIED") throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
+          opened = true;
+          return json(res, 200, result);
+        }
         let size = 0;
         const chunks: Buffer[] = [];
         for await (const chunk of req) {
@@ -190,9 +251,12 @@ export async function startAudioIntake(options: {
         return json(res, 200, result);
       } catch (error) {
         const code = error instanceof Error ? error.message : "";
-        return json(res, 422, { error: /^LIVE_[A-Z_]+(?::[A-Za-z]+)?$/.test(code)
+        return json(res, 422, { error: (/^LIVE_[A-Z_]+(?::[A-Za-z]+)?$/.test(code) || code === "UPLOAD_INTEGRITY_FAILED")
           ? code : "LIVE_PREVIEW_FAILED" });
-      } finally { liveBusy = false; }
+      } finally {
+        liveBusy = false;
+        if (!opened) await audio?.remove();
+      }
     }
 
     if (req.method === "POST" && path === "/api/verify-form") {
@@ -235,7 +299,7 @@ export async function startAudioIntake(options: {
         req.headers["sec-fetch-site"] === "cross-site") {
       return json(res, 403, { error: "SESSION_REQUIRED" });
     }
-    if (busy) return json(res, 409, { error: "ANOTHER_FILE_RUNNING" });
+    if (busy || liveBusy) return json(res, 409, { error: "ANOTHER_FILE_RUNNING" });
 
     let input: IntakeRequest;
     let review: AudioFormReview | undefined;
@@ -281,30 +345,9 @@ export async function startAudioIntake(options: {
     let directory = "";
     let responseCode = 200, responseValue: unknown;
     try {
-      directory = await fs.mkdtemp(
-        join(options.tempRoot ?? tmpdir(), "mos-intake-copy-")
-      );
-      temporaryDirectories.add(directory);
+      directory = await makeTemporaryDirectory();
       const copy = join(directory, "input" + extname(input.relativePath).toLowerCase());
-      let bytes = 0;
-      const hash = createHash("sha256");
-
-      const meter = new Transform({
-        transform(chunk, _encoding, callback) {
-          bytes += chunk.length;
-          if (bytes > input.size) return callback(Error("UPLOAD_SIZE_MISMATCH"));
-          hash.update(chunk);
-          callback(null, chunk);
-        }
-      });
-
-      await pipeline(
-        req, meter, createWriteStream(copy, { flags: "wx", mode: 0o600 })
-      );
-
-      if (bytes !== input.size || hash.digest("hex") !== input.sha256) {
-        throw Error("UPLOAD_INTEGRITY_FAILED");
-      }
+      await writeVerifiedCopy(req, copy, input);
 
       const result = await runInspection(copy, mbRoot, review, input.relativePath);
       if (review) {
@@ -314,12 +357,15 @@ export async function startAudioIntake(options: {
         const prepared = result as {
           status: string;
           previewId: string;
-          plan: ExpectedFormState
+          plan: ExpectedFormState;
+          review?: { recordingYear: string | null };
         };
         if (prepared.status === "FORM_PREVIEW_PREPARED") {
+          latestPreparedId = prepared.previewId;
           if (previews.size >= 100) previews.delete(previews.keys().next().value!);
           previews.set(prepared.previewId, {
             plan: structuredClone(prepared.plan),
+            recordingYear: prepared.review?.recordingYear ?? null,
             verified: false,
             expires: Date.now() + 15 * 60 * 1000
           });
@@ -347,8 +393,7 @@ export async function startAudioIntake(options: {
       responseValue = { error: reason };
     } finally {
       if (directory) {
-        await fs.rm(directory, { recursive: true, force: true });
-        temporaryDirectories.delete(directory);
+        await removeTemporaryDirectory(directory);
       }
       busy = false;
     }

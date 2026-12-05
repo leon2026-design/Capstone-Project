@@ -242,13 +242,13 @@
     livePanel.hidden = true;
     add(livePanel, 'h3', 'Optional: preview the actual Mediabase form');
     panel.insertBefore(livePanel, previewHeading);
-    add(livePanel, 'p', 'Opens a separate locked browser window. Only reviewed text and declarations are filled. Audio is not attached; nothing is submitted. Site scripts and validation are disabled. The window closes after 10 minutes or when this server stops.');
+    add(livePanel, 'p', 'Opens a locked browser window with the reviewed text, declarations, and audio selected in the actual Mediabase form. No audio is transferred to Mediabase. The window closes after 10 minutes or when this server stops.');
     const liveLabel = add(livePanel, 'label');
     liveConfirm = add(liveLabel, 'input');
     liveConfirm.type = 'checkbox';
     liveConfirm.id = 'confirm-live-preview';
-    liveLabel.append(document.createTextNode(' Open a text-only preview of the public Mediabase form for this reviewed recording.'));
-    liveButton = add(livePanel, 'button', 'Open live text preview');
+    liveLabel.append(document.createTextNode(' Attach this exact reviewed recording in the live form for preview only.'));
+    liveButton = add(livePanel, 'button', 'Preview on live Mediabase with audio');
     liveButton.type = 'button';
     liveButton.id = 'open-live-preview';
     liveButton.disabled = true;
@@ -425,22 +425,29 @@
   async function openLivePreview() {
     if (config.isBusy() || !prepared || !liveConfirm.checked) return;
     const snapshot = prepared;
+    const file = files.get(active?.relativePath);
+    if (!file) {
+      message.textContent = 'Select and inspect this file again before opening the live preview.';
+      return;
+    }
     config.setBusy(true);
-    message.textContent = 'Opening the public form in a locked text-only browser…';
+    message.textContent = 'Filling the public form and verifying the attached audio…';
     try {
       const response = await fetch('/api/live-form-preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Intake-Token': config.token },
-        body: JSON.stringify({ previewId: snapshot.previewId, confirmTextPreview: true })
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Intake-Token': config.token,
+          'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': 'true' },
+        body: file
       });
       const result = await response.json();
-      if (!response.ok || result.status !== 'LIVE_TEXT_PREVIEW_VERIFIED') {
+      if (!response.ok || result.status !== 'LIVE_AUDIO_PREVIEW_VERIFIED' || result.audioHashVerified !== true) {
         throw Error(result.error === 'LIVE_PREVIEW_DISABLED'
           ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
           : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
       }
       prepared.livePreview = result;
-      message.textContent = 'Actual Mediabase form opened and text checked. No audio attached; upload and submission remain disabled. This does not prove site validation or acceptance.';
+      message.textContent = 'Actual Mediabase form opened. Verified ' + result.textFieldsChecked +
+        ' text fields, ' + result.radioGroupsChecked + ' declarations and options, and the attached audio file. No file was sent to Mediabase.';
     } catch (error) {
       message.textContent = error.message || 'Live preview could not open.';
     } finally {
