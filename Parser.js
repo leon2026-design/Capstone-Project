@@ -56,7 +56,8 @@ function processNewPDFs(run) {
         stats.failed += result.failed;
         stats.deferred = stats.deferred || result.deferred;
       } catch (error) {
-        if (error.leaseLost) throw error;
+        if (error.leaseLost || pickupId && ['SHEET_CAPACITY_FAILED', 'REPORT_FINGERPRINT_NOT_SAVED',
+          'DUPLICATE_REPORT_HISTORY_MISSING', 'DOCUMENT_CONTENT_CHANGED'].includes(error.code)) throw error;
         stats.failed++;
         logMarketingFailure_("REPORT", file.getId(), error);
       }
@@ -190,13 +191,16 @@ function marketingResumeCheckpoint_(file, targetFolder, digest) {
   const props = PropertiesService.getScriptProperties();
   const checkpointKey = "MA_REPORT_" + file.getId();
   const checkpoint = JSON.parse(props.getProperty(checkpointKey));
+  if (checkpoint.contentDigest) {
+    marketingCheckReportDigest_(digest || marketingFullDigest_(file.getBlob().getBytes()), checkpoint.contentDigest);
+  }
   const ss = SpreadsheetApp.openById(SPREADSHEET_DATA_EXTRACTION);
   const sheet = ss.getSheets().find(tab => tab.getSheetId() === checkpoint.sheetId);
   if (!sheet || sheet.getLastRow() < 2) throw new Error("Missing checkpoint report tab: " + file.getId());
   if (checkpoint.state !== "IMPORTED") {
     importReportContactsUnlocked_([sheet.getSheetId()]);
     SpreadsheetApp.flush();
-    props.setProperty(checkpointKey, JSON.stringify({sheetId: sheet.getSheetId(), state: "IMPORTED"}));
+    props.setProperty(checkpointKey, JSON.stringify({...checkpoint, state: "IMPORTED"}));
   }
   if (!checkpoint.duplicateOf) marketingRememberContent_(file, sheet.getSheetId(), digest);
   file.moveTo(targetFolder);
@@ -208,21 +212,42 @@ function marketingResumeCheckpoint_(file, targetFolder, digest) {
 // Callers pass the digest computed outside the lock where possible, avoiding a Drive download here.
 // The fingerprint only avoids re-extraction, so a failure here never fails the import.
 function marketingRememberContent_(file, sheetId, digest) {
+  const scheduled = typeof MOS_DOCUMENT_EXECUTION !== 'undefined' && MOS_DOCUMENT_EXECUTION?.pickupId;
   try {
     const props = PropertiesService.getScriptProperties();
-    const key = "MA_CONTENT_" + (digest || marketingDigest_(file.getBlob().getBytes()));
+    const key = "MA_CONTENT_" + (digest?.slice(0, 16) || marketingDigest_(file.getBlob().getBytes()));
     let current = null;
     try { current = JSON.parse(props.getProperty(key) || "null"); } catch (error) {}
+    if (scheduled) {
+      const exactKey = 'MA_CONTENT_SHA256_' + (digest?.length === 64 ? digest : marketingFullDigest_(file.getBlob().getBytes()));
+      if (!props.getProperty(exactKey)) props.setProperty(exactKey, JSON.stringify({fileId: file.getId(), sheetId}));
+    }
     if (current && current.fileId !== file.getId() && marketingContentValid_(current)) return;
     props.setProperty(key, JSON.stringify({fileId: file.getId(), sheetId: sheetId}));
   } catch (error) {
+    if (scheduled) {
+      const failed = new Error('REPORT_FINGERPRINT_NOT_SAVED');
+      failed.code = 'REPORT_FINGERPRINT_NOT_SAVED';
+      throw failed;
+    }
     console.warn("Content fingerprint not recorded for " + file.getId() + ": " + String(error && error.message || error));
   }
 }
 
 // The earlier import of identical content, if its checkpoint and report tab still exist.
-function marketingContentOriginal_(digest, fileId) {
+function marketingContentOriginal_(digest, fileId, fullDigest) {
   const props = PropertiesService.getScriptProperties();
+  if (fullDigest) {
+    const raw = props.getProperty('MA_CONTENT_SHA256_' + fullDigest);
+    if (raw) {
+      const exact = JSON.parse(raw);
+      if (exact.fileId === fileId) return null;
+      if (marketingContentValid_(exact)) return exact;
+      const error = new Error('DUPLICATE_REPORT_HISTORY_MISSING');
+      error.code = 'DUPLICATE_REPORT_HISTORY_MISSING';
+      throw error;
+    }
+  }
   let original;
   try { original = JSON.parse(props.getProperty("MA_CONTENT_" + digest) || "null"); } catch (error) {}
   if (!original || original.fileId === fileId) return null;
@@ -263,7 +288,9 @@ function marketingContentInProgress_(digest, fileId) {
 function marketingFinalizeReport_(file, records, targetFolder, digest) {
   const props = PropertiesService.getScriptProperties();
   const checkpointKey = "MA_REPORT_" + file.getId();
-  if (props.getProperty(checkpointKey)) return marketingResumeCheckpoint_(file, targetFolder, digest);
+  const fullDigest = digest ? marketingFullDigest_(file.getBlob().getBytes()) : undefined;
+  if (digest) marketingCheckReportDigest_(fullDigest, digest);
+  if (props.getProperty(checkpointKey)) return marketingResumeCheckpoint_(file, targetFolder, fullDigest);
   const ss = SpreadsheetApp.openById(SPREADSHEET_DATA_EXTRACTION);
   const name = file.getName().replace(/\.(pdf|docx?)$/i, "")
     .replace(/[\[\]:*?\/\\]/g, " ").trim().slice(0, 45) || "Report";
@@ -283,14 +310,15 @@ function marketingFinalizeReport_(file, records, targetFolder, digest) {
   formatCampaignReportSheet(sheet);
 
   SpreadsheetApp.flush();
-  props.setProperty(checkpointKey, JSON.stringify({sheetId: sheet.getSheetId(), state: "EXTRACTED"}));
+  const checkpoint = {sheetId: sheet.getSheetId(), contentDigest: fullDigest, state: "EXTRACTED"};
+  props.setProperty(checkpointKey, JSON.stringify(checkpoint));
 
   // Import this exact tab automatically.
   importReportContactsUnlocked_([sheet.getSheetId()]);
 
   SpreadsheetApp.flush();
-  props.setProperty(checkpointKey, JSON.stringify({sheetId: sheet.getSheetId(), state: "IMPORTED"}));
-  marketingRememberContent_(file, sheet.getSheetId(), digest);
+  props.setProperty(checkpointKey, JSON.stringify({...checkpoint, state: "IMPORTED"}));
+  marketingRememberContent_(file, sheet.getSheetId(), fullDigest);
 
   //Move the PDF only after MA-04 import succeeds.
   file.moveTo(targetFolder);
@@ -363,10 +391,8 @@ function appendCampaignReportRows(sheet, records) {
   });
   if (!rows.length) return;
   const start = Math.max(2, sheet.getLastRow() + 1);
-  if (headers.length > sheet.getMaxColumns())
-    sheet.insertColumnsAfter(sheet.getMaxColumns(), headers.length - sheet.getMaxColumns());
-  if (start + rows.length - 1 > sheet.getMaxRows())
-    sheet.insertRowsAfter(sheet.getMaxRows(), start + rows.length - 1 - sheet.getMaxRows());
+  ensureSheetColumnCapacity(sheet, headers.length);
+  ensureSheetRowCapacity(sheet, start + rows.length - 1);
   if (headers.length > width)
     sheet.getRange(1, width + 1, 1, headers.length - width).setValues([headers.slice(width).map(literal)]);
   sheet.getRange(start, 1, rows.length, headers.length).setValues(rows);
@@ -510,7 +536,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   const outcome = {state: "pending", failed: 0, deferred: false};
   const fileId = file.getId();
   if (PropertiesService.getScriptProperties().getProperty("MA_REPORT_" + fileId)) {
-    const resumeDigest = marketingDigest_(file.getBlob().getBytes());
+    const resumeDigest = marketingFullDigest_(file.getBlob().getBytes());
     marketingWithLock_(() => {
       marketingAssertOwner_(run);
       marketingResumeCheckpoint_(file, targetFolder, resumeDigest);
@@ -522,13 +548,14 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   let job = marketingLoadJob_(fileId);
   if (!job) {
     // An identical report uploaded as a new Drive file reuses the earlier import.
-    const digest = marketingDigest_(file.getBlob().getBytes());
-    const original = marketingContentOriginal_(digest, fileId);
+    const fullDigest = marketingFullDigest_(file.getBlob().getBytes());
+    const digest = fullDigest.slice(0, 16);
+    const original = marketingContentOriginal_(digest, fileId, fullDigest);
     if (original) {
       marketingWithLock_(() => {
         marketingAssertOwner_(run);
         PropertiesService.getScriptProperties().setProperty("MA_REPORT_" + fileId, JSON.stringify(
-          {sheetId: original.sheetId, state: "IMPORTED", duplicateOf: original.fileId}));
+          {sheetId: original.sheetId, state: "IMPORTED", duplicateOf: original.fileId, contentDigest: fullDigest}));
         file.moveTo(targetFolder);
       });
       console.log("Skipped " + file.getName() + " (" + fileId + "): identical content was already imported from " +
@@ -684,8 +711,21 @@ function marketingRecordSectionFailure_(run, job, index, error) {
 }
 
 function marketingDigest_(bytes) {
+  return marketingFullDigest_(bytes).slice(0, 16);
+}
+
+function marketingFullDigest_(bytes) {
   return Array.from(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes),
-    byte => ((byte + 256) % 256).toString(16).padStart(2, "0")).join("").slice(0, 16);
+    byte => ((byte + 256) % 256).toString(16).padStart(2, "0")).join("");
+}
+
+// Older jobs and document runs stored the first 16 characters of the same hash.
+function marketingCheckReportDigest_(current, expected) {
+  if (current.slice(0, expected.length) !== expected) {
+    const error = new Error('DOCUMENT_CONTENT_CHANGED');
+    error.code = error.message;
+    throw error;
+  }
 }
 
 function marketingLoadJob_(fileId) {
@@ -734,7 +774,7 @@ function marketingStageSection_(job, index, savedAt, rows) {
       .findIndex(existing => existing[0] === key && Number(existing[1]) === index);
     if (found >= 0) target = found + 2;
   }
-  if (width > sheet.getMaxColumns()) sheet.insertColumnsAfter(sheet.getMaxColumns(), width - sheet.getMaxColumns());
+  ensureSheetColumnCapacity(sheet, width);
   ensureSheetRowCapacity(sheet, target);
   sheet.getRange(target, 1, 1, width).setValues([row.concat(Array(width - row.length).fill(""))]);
   SpreadsheetApp.flush();

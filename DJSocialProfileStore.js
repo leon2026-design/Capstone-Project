@@ -388,21 +388,25 @@ function djSocialProfileReview(ss, profileId, decision, contactId, reviewer, not
 // These can be passed to DJIdentityResolver for future matching.
 function djSocialProfileGetVerified(ss, contactId) {
 	const id = djSocialProfileText(contactId);
-	const sheet = ss.getSheetByName(DJ_SOCIAL_PROFILE_SHEET);
+	return id ? djSocialProfilesByContact_(ss, id).get(id) || [] : [];
+}
 
-	if (!id || !sheet || sheet.getLastRow() < 2) {
-		return [];
-	}
+// Read the shared profile sheet once when matching or displaying many contacts.
+function djSocialProfilesByContact_(ss, onlyContactId) {
+	const sheet = ss.getSheetByName(DJ_SOCIAL_PROFILE_SHEET);
+	const profiles = new Map();
+
+	if (!sheet || sheet.getLastRow() < 2) return profiles;
 
 	const data = sheet.getRange(
 		2, 1, sheet.getLastRow() - 1, DJ_SOCIAL_PROFILE_HEADERS.length
 	).getDisplayValues();
 
-	const profiles = [];
 	const seen = new Set();
 
 	for (const row of data) {
-		if (row[9] !== id || row[10] !== "VERIFIED") {
+		const id = row[9];
+		if (!id || (onlyContactId && id !== onlyContactId) || row[10] !== "VERIFIED") {
 			continue;
 		}
 
@@ -414,7 +418,8 @@ function djSocialProfileGetVerified(ss, contactId) {
 
 		seen.add(key);
 
-		profiles.push({
+		if (!profiles.has(id)) profiles.set(id, []);
+		profiles.get(id).push({
 			platform: row[2],
 			profileUrl: row[3],
 			verificationStatus: "VERIFIED",
