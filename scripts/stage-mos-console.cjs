@@ -5,7 +5,7 @@ const os = require('node:os');
 
 const root = path.resolve(__dirname, '..');
 const consoleFiles = [
-  'Bridge.js', 'Config.js', 'Console.js', 'DailyPickup.js', 'DocumentRun.js', 'Index.html',
+  'Bridge.js', 'Config.js', 'Console.js', 'DailyPickup.js', 'DocumentRun.js', 'Index.html', 'MlcDev.js', 'MlcDev.html',
 ];
 const marketingFiles = [
   'apiInventory.js', 'Constants.js', 'ContactImporter.js', 'ContactMatcher.js',

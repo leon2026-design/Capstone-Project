@@ -35,6 +35,41 @@ test('report pickup shows the waiting count',async({page})=>{
   await consolePage(page,true);
   await expect(page.locator('#pickup-queue')).toHaveText('3 reports waiting');
 });
+
+test('MLC demo creates the linked example and downloads only when an approved batch is available', async ({page}) => {
+  await page.addInitScript(() => {
+    let connected = false;
+    let ready = true;
+    (window as any).setMlcReady = (value: boolean) => { ready = value; };
+    const client = (done?: Function): any => new Proxy({}, {get(_, name) {
+      if (name === 'withSuccessHandler') return (callback: Function) => client(callback);
+      if (name === 'withFailureHandler') return () => client(done);
+      return () => queueMicrotask(() => {
+        if (name === 'mosMlcSetupDemo') connected = true;
+        if (name === 'mosMlcDownloadDemo') {
+          done?.({name:'MLC-DEV-DO-NOT-UPLOAD.xlsx', base64:'UEs=', rows:2});
+          return;
+        }
+        done?.({configured:connected, sheetUrl:'https://docs.google.com/spreadsheets/d/test',
+          works: [{title:'Fictional Example', lookup:ready?'NEW_CONFIRMED':'AMBIGUOUS',
+            recordingCount:2, controlledShare:25, issues:ready?[]:['Resolve the lookup.'],
+            exportRows:ready?[[], []]:[]}]});
+      });
+    }});
+    (window as any).google = {script:{run:client()}};
+  });
+  await page.goto(pathToFileURL(resolve(__dirname,'../../test-console/MlcDev.html')).href);
+  await page.getByRole('button',{name:'Create example Sheet'}).click();
+  await expect(page.getByRole('link',{name:'Open example Sheet'})).toHaveAttribute('href', /spreadsheets\/d\/test/);
+  await expect(page.locator('#count')).toContainText('1 of 1 works ready');
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button',{name:'Download test workbook'}).click();
+  expect((await downloadPromise).suggestedFilename()).toBe('MLC-DEV-DO-NOT-UPLOAD.xlsx');
+  await page.evaluate(() => (window as any).setMlcReady(false));
+  await page.getByRole('button',{name:'Refresh from Sheet'}).click();
+  await expect(page.getByText('Resolve the lookup.')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Download test workbook'})).toBeDisabled();
+});
 test('independent service buttons send the selected suite and mode to the queue',async({page})=>{
   await consolePage(page,true);
   await page.getByText('Developer regression checks (fixtures)',{exact:true}).click();

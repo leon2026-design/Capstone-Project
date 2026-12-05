@@ -67,6 +67,9 @@ function mosGetSetupStatus() {
   return {consoleVersion: '1', configuration: mosValidateConfiguration(), workflows: mosListWorkflows()};
 }
 
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index').setTitle('Music Operations Suite — DEV Test Console');
+function doGet(e) {
+  const mlc = e?.parameter?.workflow === 'mlc';
+  const page = HtmlService.createTemplateFromFile(mlc ? 'MlcDev' : 'Index');
+  page.appUrl = ScriptApp.getService().getUrl() || '';
+  return page.evaluate().setTitle(mlc ? 'MLC Works — MOS DEV' : 'Music Operations Suite — DEV Test Console');
 }
