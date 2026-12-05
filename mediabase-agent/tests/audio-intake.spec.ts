@@ -91,23 +91,40 @@ test("MP3 and WAV copies retain tags and payloads and leave no uploaded audio", 
   expect(await fs.readdir(temp)).toEqual([]);
 });
 
-test("duplicate year remains blocked while readable metadata is shown", async () => {
-  const bytes = Buffer.concat([
-    buildId3Tag({ ...tags, year: "2026" }, 3, [
-      buildId3Frame("TDRC", Buffer.from([0, ...Buffer.from("2026")]))
-    ]),
-    buildMp3()
-  ]);
-
-  const report = await (await send(bytes)).json();
-
-  expect(report.result).toMatchObject({
-    status: "BLOCKED",
-    reason: "DUPLICATE_ID3_FRAME",
-    metadata: { artist: tags.artist },
-    roundtrip: { field: "year", sourceUnchanged: true }
+for (const format of ["mp3", "wav"]) {
+  test(`${format} preserves a matching recording time and legacy year`, async () => {
+    const id3 = buildId3Tag({ ...tags, year: "2026-05-01" }, 4, [
+      buildId3Frame("TYER", Buffer.concat([Buffer.from([1, 0xff, 0xfe]), Buffer.from("2026", "utf16le")]), 4)
+    ]);
+    const bytes = format === "mp3" ? Buffer.concat([id3, buildMp3()]) : buildWav({ id3Bytes: id3 });
+    const report = await (await send(bytes, `song.${format}`)).json();
+    expect(report.result).toMatchObject({ status: "PASSED", roundtrip: {
+      sourceUnchanged: true, audioPayloadUnchanged: true, preparedSha256: hash(bytes)
+    } });
   });
-});
+
+  test(`${format} uses the current or future TYER when TDRC is older`, async () => {
+    const currentYear = new Date().getFullYear();
+    const id3 = buildId3Tag({ ...tags, year: `${currentYear - 1}-05-01` }, 4, [
+      buildId3Frame("TYER", Buffer.concat([Buffer.from([0]), Buffer.from(String(currentYear + 1))]), 4)
+    ]);
+    const bytes = format === "mp3" ? Buffer.concat([id3, buildMp3()]) : buildWav({ id3Bytes: id3 });
+    const report = await (await send(bytes, `song.${format}`)).json();
+    expect(report.result).toMatchObject({ status: "PASSED", metadata: { year: String(currentYear + 1) },
+      roundtrip: { sourceUnchanged: true, preparedSha256: hash(bytes) } });
+  });
+}
+
+for (const [frame, value] of [["TYER", "2026"], ["TDRC", "20\u000026"]]) {
+  test(`ambiguous ${frame} (${JSON.stringify(value)}) stays blocked while metadata is shown`, async () => {
+    const id3 = buildId3Tag({ ...tags, year: "2026" }, 3, [
+      buildId3Frame(frame, Buffer.concat([Buffer.from([0]), Buffer.from(value)]))
+    ]);
+    const report = await (await send(Buffer.concat([id3, buildMp3()]))).json();
+    expect(report.result).toMatchObject({ status: "BLOCKED", reason: "DUPLICATE_ID3_FRAME",
+      metadata: { artist: tags.artist }, roundtrip: { field: "year", sourceUnchanged: true } });
+  });
+}
 
 test("extension mismatches and malformed audio do not invent metadata", async () => {
   const mismatch = await (await send(buildMp3(tags), "song.wav")).json();

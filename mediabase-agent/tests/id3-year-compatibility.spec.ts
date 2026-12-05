@@ -48,7 +48,7 @@ test('UTF-16 big-endian BOM agrees with a UTF-8 year', () => {
   expect(updateId3Values(original, readId3Values(original))).toEqual(original);
 });
 
-for (const value of ['2025', '2026-06-01', '2026-06-01T12:00:00', '2026\0other', '2026\0\0', '', ' 2026', '0000']) {
+for (const value of ['2026\0other', '2026\0\0', '', ' 2026']) {
   test(`ambiguous or conflicting year stays blocked: ${JSON.stringify(value)}`, () => {
     const bytes = mp3([yearFrame('TDRC', value), yearFrame('TYER', '2026')]);
     expect(() => readId3Values(bytes)).toThrow('A mapped ID3 field has multiple frames.');
@@ -64,11 +64,19 @@ test('duplicate same-ID frames and three-frame year groups remain blocked', () =
   ]) expect(() => readId3Values(mp3(frames))).toThrow();
 });
 
-test('v2.3 duplicate policy and unrelated identity-frame blockers remain unchanged', () => {
+test('v2.3 alias pairs are readable and unrelated identity-frame blockers remain unchanged', () => {
   const oldVariant = tag([yearFrame('TYER', '2026', 0, 3), yearFrame('TDRC', '2026', 0, 3)], 3);
-  expect(() => readId3Values(oldVariant)).toThrow();
+  expect(readId3Values(oldVariant).year).toBe('2026');
   const duplicateTitle = buildId3Frame('TIT2', Buffer.from('\x03Other Fictional Song'));
   expect(() => readId3Values(mp3([yearFrame('TDRC', '2026'), yearFrame('TYER', '2026'), duplicateTitle]))).toThrow();
+});
+
+test('prefers current or future TYER over an older TDRC without rewriting the tag', () => {
+  const year = new Date().getFullYear();
+  const original = mp3([yearFrame('TDRC', `${year - 1}-06-01`), yearFrame('TYER', String(year))]);
+  const values = readId3Values(original);
+  expect(values.year).toBe(String(year));
+  expect(updateId3Values(original, values)).toEqual(original);
 });
 
 test('flags, malformed UTF-16 and missing BOM cannot use the compatibility exception', () => {

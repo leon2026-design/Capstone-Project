@@ -4,11 +4,11 @@ An inspected sponsor MP3 used ID3v2.4 with one TDRC frame and one legacy TYER
 frame. Both contained 2026, with no frame flags. The parser previously rejected
 the pair before the audio roundtrip could run.
 
-The compatibility exception permits exactly one TYER and one TDRC in ID3v2.4,
-with identical nonzero four-digit years, supported text encodings, and no flags.
-One optional text terminator is permitted. Full dates, timestamps, conflicting
-years, repeated same-ID frames, extra year frames and malformed values remain
-blocked. The existing ID3v2.3 duplicate policy is unchanged.
+Exactly one valid TYER and one valid TDRC can coexist in ID3v2.3 or ID3v2.4.
+The intake uses TYER when TDRC is older than the current year and TYER is the
+current year or later. Otherwise it uses TDRC. TDRC can contain a full recording
+timestamp. Repeated same-ID frames, extra year frames, flags, and malformed values
+still block preparation.
 
 A no-change roundtrip preserves both year frames. Updating another field retains
 them. Existing explicit year-update behavior remains unchanged. Original audio

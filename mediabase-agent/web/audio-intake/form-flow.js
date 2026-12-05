@@ -149,6 +149,7 @@
     const heading = add(panel, 'h2', '2. Review this recording');
     heading.id = 'form-workflow-title';
     add(panel, 'p', row.relativePath).className = 'selected-file-name';
+    if (m.year) add(panel, 'p', 'Recording year from tags: ' + m.year);
     add(panel, 'p',
       'Values read from tags are starting points, not confirmed facts. Review the exact recording and version. This step fills a local mock form only.');
 

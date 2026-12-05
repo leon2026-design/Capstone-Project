@@ -113,8 +113,8 @@ test('hash mismatch and missing explicit review never produce a prepared form', 
   expect(await fs.readdir(directory)).toEqual([]);
 });
 
-test('duplicate year stays blocked and temporary copies are deleted', async () => {
-  const duplicate = buildId3Frame('TDRC',
+test('duplicate TYER stays blocked and temporary copies are deleted', async () => {
+  const duplicate = buildId3Frame('TYER',
     Buffer.concat([Buffer.from([0]), Buffer.from('2026')]));
   const bytes = Buffer.concat([
     buildId3Tag({ ...tags, year: '2026' }, 3, [duplicate]),
