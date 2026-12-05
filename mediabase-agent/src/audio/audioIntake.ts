@@ -22,6 +22,9 @@ export async function inspectIntakeCopy(file: string) {
     status: "BLOCKED", reason: "EXTENSION_MISMATCH", metadata, roundtrip: null
   };
   const roundtrip = await sampleRoundtrip(file);
+  if (roundtrip.status === "PASSED" && "recordingYear" in roundtrip && roundtrip.recordingYear) {
+    metadata.year = roundtrip.recordingYear;
+  }
   return {
     status: roundtrip.status,
     reason: "reason" in roundtrip ? roundtrip.reason : null,

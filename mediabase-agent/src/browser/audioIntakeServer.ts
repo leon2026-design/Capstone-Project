@@ -7,6 +7,7 @@ import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
 
+import { createLiveFormPreview, type LiveFormPreview } from "./mediabaseLivePreview";
 import { compareFormState, type ExpectedFormState, type ObservedFormState } from "../submission/formPreflight";
 import { validateAudioFormReview, type AudioFormReview } from "../audio/audioFormPreparation";
 
@@ -98,6 +99,7 @@ export async function startAudioIntake(options: {
   port?: number;
   mbRoot?: string;
   tempRoot?: string;
+  livePreview?: LiveFormPreview;
 } = {}) {
   const mbRoot = options.mbRoot ?? resolve(__dirname, "../..");
   const assets = join(mbRoot, "web/audio-intake");
@@ -106,7 +108,10 @@ export async function startAudioIntake(options: {
   const pending = new Set<Promise<void>>();
   const temporaryDirectories = new Set<string>();
   let closing = false;
-  const previews = new Map<string, { plan: ExpectedFormState; expires: number }>();
+  const livePreview = options.livePreview ??
+    (process.env.MEDIABASE_LIVE_FORM_PREVIEW === "true" ? createLiveFormPreview() : undefined);
+  let liveBusy = false;
+  const previews = new Map<string, { plan: ExpectedFormState; expires: number; verified: boolean }>();
   const expiryTimer = setInterval(() => {
     for (const [id, item] of previews) if (item.expires < Date.now()) previews.delete(id);
   }, 60_000);
@@ -156,6 +161,40 @@ export async function startAudioIntake(options: {
       return;
     }
 
+    if (req.method === "POST" && path === "/api/live-form-preview") {
+      if (req.headers.origin !== origin || req.headers["x-intake-token"] !== token ||
+          req.headers["sec-fetch-site"] === "cross-site") {
+        return json(res, 403, { error: "SESSION_REQUIRED" });
+      }
+      if (!livePreview) return json(res, 409, { error: "LIVE_PREVIEW_DISABLED" });
+      if (liveBusy) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
+      liveBusy = true;
+      try {
+        let size = 0;
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 2048) return json(res, 413, { error: "REQUEST_TOO_LARGE" });
+          chunks.push(Buffer.from(chunk));
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        if (!body || Object.keys(body).some(key => !["previewId", "confirmTextPreview"].includes(key)) ||
+            typeof body.previewId !== "string" || body.confirmTextPreview !== true) {
+          return json(res, 400, { error: "EXPLICIT_LIVE_PREVIEW_REQUIRED" });
+        }
+        const saved = previews.get(body.previewId);
+        if (!saved || saved.expires < Date.now() || !saved.verified) {
+          return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
+        }
+        const result = await livePreview.open(structuredClone(saved.plan));
+        return json(res, 200, result);
+      } catch (error) {
+        const code = error instanceof Error ? error.message : "";
+        return json(res, 422, { error: /^LIVE_[A-Z_]+(?::[A-Za-z]+)?$/.test(code)
+          ? code : "LIVE_PREVIEW_FAILED" });
+      } finally { liveBusy = false; }
+    }
+
     if (req.method === "POST" && path === "/api/verify-form") {
       if (req.headers.origin !== origin || req.headers["x-intake-token"] !== token ||
           req.headers["sec-fetch-site"] === "cross-site") {
@@ -175,7 +214,9 @@ export async function startAudioIntake(options: {
           return json(res, 409, { error: "PREVIEW_EXPIRED_PREPARE_AGAIN" });
         }
         const observed = body.observed as ObservedFormState;
+        saved.verified = false;
         const failures = compareFormState(saved.plan, observed);
+        saved.verified = failures.length === 0;
         return json(res, 200, {
           verified: failures.length === 0,
           failures,
@@ -279,6 +320,7 @@ export async function startAudioIntake(options: {
           if (previews.size >= 100) previews.delete(previews.keys().next().value!);
           previews.set(prepared.previewId, {
             plan: structuredClone(prepared.plan),
+            verified: false,
             expires: Date.now() + 15 * 60 * 1000
           });
         }
@@ -351,6 +393,8 @@ export async function startAudioIntake(options: {
         );
         server.closeIdleConnections();
         await Promise.allSettled([...pending]);
+        if (livePreview) await livePreview.close().catch(() => undefined);
+        server.closeAllConnections();
         await closed;
         for (const directory of temporaryDirectories) {
           await fs.rm(directory, { recursive: true, force: true });

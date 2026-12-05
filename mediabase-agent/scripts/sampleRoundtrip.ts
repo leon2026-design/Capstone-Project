@@ -40,7 +40,7 @@ export async function sampleRoundtrip(source: string) {
     const readback = await extractAudioMetadata(copy);
     assert.equal(readback.status, "OK");
     return { status: "PASSED", method: "real-file local tag roundtrip, existing values only",
-      format, durationSeconds, sampleRate, channels, bitDepth,
+      format, durationSeconds, sampleRate, channels, bitDepth, recordingYear: tags.year?.slice(0, 4) ?? null,
       sourceSha256: originalHash, preparedSha256: digest(written), audioPayloadSha256: digest(beforePayload),
       audioPayloadUnchanged: true, decodedAudioUnchanged: true, metadataReadbackPassed: true,
       sourceUnchanged: true, realFileApproved: false, realFileSubmitted: false,
