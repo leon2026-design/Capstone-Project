@@ -230,6 +230,9 @@ function mosDocumentSafeCode_(error) {
   if (error?.code === 'SHEET_CAPACITY_FAILED') return error.code;
   const code = String(error?.message || '');
   if (/Lock timeout|timed out.*lock|lock.*timed out/i.test(code)) return 'LOCK_BUSY_RETRYABLE';
+  if (/service invoked too many times in a short time|service (?:spreadsheets|drive) timed out|service unavailable/i.test(code)) {
+    return 'TEMPORARY_GOOGLE_SERVICE_ERROR';
+  }
   return /^[A-Z][A-Z0-9_]{3,85}$/.test(code) ? code : 'DOCUMENT_STEP_FAILED_CHECK_EXECUTION_LOG';
 }
 /** Start remains idempotent within the currently prepared document session. */
@@ -252,6 +255,10 @@ function mosStartDocument_(pickupId) {
         mosDocumentEmpty_(ctx);
       }
       const file = mosDocumentInput_(ctx, pickupId, false, !!pickupId);
+      if (!pickupId) {
+        const queued = PropertiesService.getScriptProperties().getProperty(MOS_PICKUP.item + file.getId());
+        mosDocumentRequire_(!queued, 'REPORT_ALREADY_IN_DAILY_QUEUE');
+      }
       mosDocumentRequire_(!mosDocumentWasCancelled_(file.getId()), 'DOCUMENT_CANCELLED_BY_USER');
       const checkpoint = pickupId && JSON.parse(ctx.p['MA_REPORT_' + pickupId] || 'null');
       const digest = marketingFullDigest_(file.getBlob().getBytes());

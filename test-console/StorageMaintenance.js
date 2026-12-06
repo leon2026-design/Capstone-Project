@@ -167,3 +167,34 @@ function mosStorageLinkArchive_(db, archive) {
   ensureSheetRowCapacity(sheet, sheet.getLastRow() + 1);
   sheet.appendRow([archive.getName(), archive.getUrl()]);
 }
+
+// Owner-run DEV smoke. All source rows and the maintenance journal belong to this exercise.
+function mosExerciseArchiveRecovery_() {
+  const approved = mosDocumentContext_();
+  const folder = DriveApp.getFolderById(approved.p.MOS_SHARED_PROJECT_FOLDER_ID);
+  const db = SpreadsheetApp.create('MOS DEV Disposable archive exercise ' + Utilities.getUuid());
+  DriveApp.getFileById(db.getId()).moveTo(folder);
+  const sheet = db.getSheets()[0].setName(MOS_STORAGE.source);
+  const now = Date.now();
+  sheet.getRange(1, 1, 3, 4).setValues([MARKETING_ERROR_HEADERS,
+    [new Date(now - 40 * 86400000), 'TEST', 'fictional-old', 'Example error'],
+    [new Date(now), 'TEST', 'fictional-recent', 'Example error']]);
+  SpreadsheetApp.flush();
+  const values = new Map();
+  let interrupt = true;
+  const journal = {getProperty: key => values.get(key) || null, setProperty: (key, value) => values.set(key, value),
+    deleteProperty(key) {
+      if (interrupt && key === MOS_STORAGE.pending) { interrupt = false; throw Error('TEST_INTERRUPTION'); }
+      values.delete(key);
+    }};
+  const ctx = {p: approved.p, db, source: approved.source};
+  try { mosStorageArchive_(journal, ctx, 'archive', now, null); }
+  catch (e) { if (e.message !== 'TEST_INTERRUPTION') throw e; }
+  mosDocumentRequire_(!interrupt, 'ARCHIVE_SMOKE_INTERRUPTION_MISSING');
+  mosStorageArchive_(journal, ctx, 'archive', now, JSON.parse(journal.getProperty(MOS_STORAGE.pending)));
+  mosDocumentRequire_(sheet.getLastRow() === 2 && sheet.getRange(2, 3).getValue() === 'fictional-recent' &&
+    db.getSheetByName('MOS_Storage_Archives').getLastRow() === 2 && !journal.getProperty(MOS_STORAGE.pending),
+    'ARCHIVE_SMOKE_RECOVERY_FAILED');
+  console.log('Archive recovery passed. Disposable workbook: ' + db.getUrl());
+  return 'ARCHIVE_RECOVERY_PASSED';
+}

@@ -15,6 +15,7 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <p id="daily-status" role="status">Reading schedule…</p>
 <p id="pickup-last-result"></p>
 <button id="queue-refresh">Refresh queue</button><p id="pickup-queue" role="status"></p>
+<p id="attention-help" hidden></p><button id="retry-held" hidden>Retry oldest held report</button>
 <p id="pickup-storage" hidden></p></section>
 <section class="service"><h2>MLC Works</h2>
 <p>Test existing-work decisions and prepare a fictional bulk registration workbook.</p>
@@ -24,6 +25,7 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <p>Open the local audio tool to choose a recording, review its metadata and declarations, and preview the prepared form.</p>
 <p><a id="audio-intake" href="http://127.0.0.1:4318/#from-console" target="_top">Open real audio intake</a></p>
 <p>On a Windows computer with audio intake set up, the tool starts when you sign in.</p>
+<details><summary>Audio intake connection help</summary><p><a href="http://127.0.0.1:4318/ready" target="_blank" rel="noopener">Check this computer’s audio service</a>. If the new tab cannot connect, run MOS Audio Intake from your Windows Startup folder and reopen the link.</p></details>
 </section>
 <details id="developer-tests"><summary>Developer regression checks (fixtures)</summary>
 <p id="readiness" role="status">Checking development setup…</p><p id="worker" role="status">Checking test worker…</p>
@@ -107,6 +109,11 @@ el('document-cancel').addEventListener('click',()=>{
 });
 documentStatus();setInterval(documentStatus,15000);
 let pickupChecking = false;
+el('retry-held').onclick = () => {
+  if (confirm('Retry the oldest held report from its saved checkpoint? Paid requests may resume.')) {
+    pickupRpc().mosRetryPickupReport(el('retry-held').dataset.token);
+  }
+};
 function pickupRpc() {
   pickupChecking = true;
   el('daily-on').disabled = el('daily-off').disabled = true;
@@ -116,6 +123,15 @@ function pickupRpc() {
     el('daily-off').disabled = !state.enabled;
     el('daily-status').textContent = (state.enabled ? 'Daily pickup is on. ' : 'Daily pickup is off. ') + state.message;
     el('pickup-last-result').textContent = state.lastResult || '';
+    const attention = state.attention;
+    el('retry-held').hidden = el('attention-help').hidden = !attention;
+    if (attention) {
+      el('retry-held').dataset.token = attention.token;
+      el('retry-held').disabled = !state.enabled;
+      const action = ['DOCUMENT_CONTENT_CHANGED','QUEUED_PDF_MOVED_OR_CHANGED'].includes(attention.code)
+        ? 'Restore the original PDF before retrying.' : 'Review the failed execution and usage before retrying.';
+      el('attention-help').textContent = attention.count + ' held for review. Oldest report: ' + attention.code + '. ' + action;
+    }
     const count = state.queuedCount || 0;
     el('pickup-queue').textContent = count + (count === 1 ? ' report waiting' : ' reports waiting');
     const storage = state.storage;
@@ -131,7 +147,7 @@ function pickupRpc() {
         (storage.researchMs === null ? '' : ' · Last research batch ' + (storage.researchMs / 1000).toFixed(1) + 's') +
         (archive ? ' · Last log check: ' + archive.count +
           (archive.pending ? ' awaiting archive recovery' : archive.mode === 'archive' ? ' archived' : ' eligible for archive') : '') : '';
-      storageStatus.textContent = storage.needsAttention ? 'Storage check needs attention. ' + totals : totals;
+      storageStatus.textContent = storage.needsAttention ? 'Ask the MOS owner to check the latest storage error in Apps Script Executions before changing archive settings. ' + totals : totals;
     }
   }).withFailureHandler(error => {
     pickupChecking = false;
