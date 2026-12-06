@@ -19,7 +19,8 @@
 
   let config, files = new Map(), active = null, prepared = null;
   let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
-  let livePanel, liveConfirm, liveButton;
+  let livePanel, liveConfirm, liveButton, nativeButton, inspected = [];
+  const dates = new Map();
   const profileKey = 'mos.mediabase.submitter-profile.v1';
   const commonFields = ['submitterName', 'email', 'company', 'phone', 'reviewerName'];
   let savedProfile = null;
@@ -88,6 +89,8 @@
   }
 
   function selectionChanged(next) {
+    dates.clear();
+    inspected = [];
     files = new Map(next.map(item => [item.relativePath, item.file]));
     active = null;
     resetPreview();
@@ -112,9 +115,11 @@
     prepare.disabled = busy || active?.result?.status !== 'PASSED';
     if (liveConfirm) liveConfirm.disabled = busy;
     if (liveButton) liveButton.disabled = busy || !prepared || !liveConfirm.checked;
+    if (nativeButton) nativeButton.disabled = liveButton.disabled;
   }
 
   function resultsChanged(rows) {
+    inspected = rows;
     if (!config) return;
     const tableRows = document.querySelectorAll('#rows > tr');
     rows.forEach((row, index) => {
@@ -166,9 +171,7 @@
       version: m.embeddedVersion || m.titleVersionHint || '',
       isrc: m.isrc || '',
       albumTitle: m.album || '',
-      officialReleaseDate: /^\d{4}-\d{2}-\d{2}$/.test(m.releaseDate || '')
-        ? m.releaseDate.slice(5, 7) + '/' + m.releaseDate.slice(8, 10) + '/' + m.releaseDate.slice(0, 4)
-        : ''
+      officialReleaseDate: dates.get(row.relativePath) ?? m.releaseDate ?? ''
     };
 
     for (const [name, text, required] of labels) {
@@ -178,17 +181,39 @@
       input.maxLength = 1500;
       input.required = Boolean(required);
       if (name === 'email') input.type = 'email';
+      if (name === 'officialReleaseDate') input.type = 'date';
       input.value = initial[name] || '';
 
       if (['artist', 'title', 'version', 'isrc', 'albumTitle', 'officialReleaseDate'].includes(name)) {
         add(label, 'small', input.value
           ? name === 'version' && !m.embeddedVersion
             ? 'Title hint — confirm this mix.'
-            : 'Read from embedded metadata — needs review.'
+            : name === 'officialReleaseDate' ? 'Confirm the release date for this recording.' : 'Read from embedded metadata — needs review.'
           : 'Not available from tags — enter a reviewed value if known.');
       }
     }
 
+    if (inspected.length > 1) {
+      const group = add(form, 'details');
+      add(group, 'summary', 'Apply release date to album tracks');
+      const members = inspected.filter(item => item.result?.status === 'PASSED').map(item => {
+        const label = add(group, 'label');
+        const check = add(label, 'input');
+        check.type = 'checkbox';
+        check.checked = item === row || Boolean(m.album && item.result.metadata?.album === m.album);
+        label.append(document.createTextNode(item.relativePath));
+        return {check, item};
+      });
+      const apply = add(group, 'button', 'Apply date to checked tracks');
+      apply.type = 'button';
+      apply.onclick = () => {
+        const input = get('officialReleaseDate');
+        if (!input.reportValidity()) return;
+        const selected = members.filter(member => member.check.checked);
+        for (const {item} of selected) dates.set(item.relativePath, input.value);
+        message.textContent = 'Release date applied to ' + selected.length + ' tracks. Review each recording before preparing its form.';
+      };
+    }
     const choices = add(form, 'fieldset');
     add(choices, 'legend', 'Recording declarations — choose explicitly');
 
@@ -253,9 +278,13 @@
     liveButton.id = 'open-live-preview';
     liveButton.disabled = true;
     liveConfirm.addEventListener('change', refreshControls);
-    liveButton.addEventListener('click', openLivePreview);
+    liveButton.addEventListener('click', () => openLivePreview(false));
+    nativeButton = add(livePanel, 'button', 'Fill original form on Mediabase');
+    nativeButton.type = 'button';
+    nativeButton.addEventListener('click', () => openLivePreview(true));
 
     form.addEventListener('input', event => {
+      if (event.target.name === 'officialReleaseDate') dates.set(row.relativePath, event.target.value);
       resetPreview();
       if (!['confirmMetadata', 'confirmAudio', 'confirmMissingIsrc'].includes(event.target.name)) {
         get('confirmMetadata').checked = false;
@@ -321,6 +350,8 @@
       if (name !== 'reviewerName') fields[name] = get(name).value.trim();
     }
     for (const [name] of declarations) fields[name] = get(name).value;
+    const [year, month, day] = fields.officialReleaseDate.split('-');
+    fields.officialReleaseDate = month + '/' + day + '/' + year;
 
     const review = {
       fields,
@@ -422,7 +453,7 @@
     }
   }
 
-  async function openLivePreview() {
+  async function openLivePreview(nativeLayout) {
     if (config.isBusy() || !prepared || !liveConfirm.checked) return;
     const snapshot = prepared;
     const file = files.get(active?.relativePath);
@@ -436,7 +467,8 @@
       const response = await fetch('/api/live-form-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', 'X-Intake-Token': config.token,
-          'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': 'true' },
+          'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': 'true',
+          'X-Mediabase-Layout': nativeLayout ? 'original' : 'preview' },
         body: file
       });
       const result = await response.json();
@@ -445,6 +477,7 @@
           ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
           : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
       }
+      if (nativeLayout && result.layout !== 'original') throw Error('Restart MOS Audio Intake to use the original Mediabase layout.');
       prepared.livePreview = result;
       message.textContent = 'Actual Mediabase form opened. Verified ' + result.textFieldsChecked +
         ' text fields, ' + result.radioGroupsChecked + ' declarations and options, and the attached audio file. No file was sent to Mediabase.';
