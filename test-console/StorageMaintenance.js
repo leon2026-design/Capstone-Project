@@ -46,7 +46,7 @@ function mosStorageDaily_(triggerId) {
         }
       }
       const previous = JSON.parse(p.getProperty(MOS_STORAGE.status) || 'null');
-      status.archive ||= previous?.archive;
+      if (!status.archive && previous?.archive) status.archive = previous.archive;
       p.setProperty(MOS_STORAGE.status, JSON.stringify(status));
       console.log('MOS storage: ' + JSON.stringify(status));
     });
