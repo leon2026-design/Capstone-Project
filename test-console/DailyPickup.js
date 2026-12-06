@@ -29,8 +29,11 @@ function mosGetPickupStatus() {
   const entries = mosPickupEntries_(p.getProperties());
   const status = (p.getProperty(MOS_PICKUP.status) || '').replace(/^(Started|Processing) [\s\S]*/, '$1 a report.');
   const lastResult = (p.getProperty(MOS_PICKUP.lastResult) || '').replace(/^[\s\S]*: (Report complete\.|Duplicate report skipped\.)$/, '$1');
-  return {enabled: !!p.getProperty(MOS_PICKUP.clock), message: status, lastResult,
+  const result = {enabled: !!p.getProperty(MOS_PICKUP.clock), message: status, lastResult,
     queuedCount: entries.filter(entry => entry.id !== active).length};
+  const storage = p.getProperty('MOS_STORAGE_STATUS');
+  if (storage) result.storage = JSON.parse(storage);
+  return result;
 }
 
 function mosSetDailyPickup(enabled) {
@@ -82,7 +85,7 @@ function mosRequirePickupItem_(id) {
 }
 
 function mosDailyPickup_(event) {
-  return mosDocumentLock_(() => {
+  const scanned = mosDocumentLock_(() => {
     const p = PropertiesService.getScriptProperties();
     if (!event || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.clock)) return;
     mosPickupEnsureScanner_(p);
@@ -93,12 +96,14 @@ function mosDailyPickup_(event) {
     }
     const run = mosDocumentRead_();
     mosPickupScanInput_(p, mosDocumentContext_(), run);
-    if (run?.state === 'PAUSED') return;
+    if (run?.state === 'PAUSED') return true;
     if (mosPickupEntries_(p.getProperties()).length) {
       if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
       p.setProperty(MOS_PICKUP.status, 'Reports queued for background processing.');
     } else p.setProperty(MOS_PICKUP.status, 'No new PDFs at the last pickup.');
+    return true;
   });
+  if (scanned && typeof mosStorageDaily_ === 'function') mosStorageDaily_(String(event.triggerUid));
 }
 
 // Drive uploads have no Apps Script trigger. Observe the folder without starting paid work.
@@ -262,11 +267,15 @@ function mosPickupBatch_(event) {
     if (!job) {
       mosPickupSchedule_(0);
       p.setProperty(MOS_PICKUP.status, 'Pickup queue complete.');
-      return;
+      return {idle: true, daily: p.getProperty(MOS_PICKUP.clock)};
     }
     return {job, recovery: mosPickupSchedule_(8)};
   });
   if (!work) return;
+  if (work.idle) {
+    if (typeof mosStorageDaily_ === 'function') mosStorageDaily_(work.daily);
+    return;
+  }
   let delay = 1, message;
   try { message = mosPickupStep_(p, work.job); }
   catch (error) {

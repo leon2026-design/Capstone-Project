@@ -22,7 +22,8 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
         const data=key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
           key==='mosGetSetupStatus'?{configuration:{ready:true,checks:[]},workflows:[]}:
           key==='mosGetTestDashboard'?{ready,workerOnline:ready,jobs:[]}:
-          key==='mosGetPickupStatus'?{enabled:true,queuedCount:3}:
+          key==='mosGetPickupStatus'?{enabled:true,queuedCount:3,storage:{contactsCells:1200,extractionCells:950,
+            extractionMs:6200,researchMs:null,archive:{mode:'preview',count:2}}}:
           key==='mosQueueTest'?{ok:true,jobId:args[2],state:'QUEUED'}:{};
         queueMicrotask(()=>success?.(data));
       };
@@ -34,6 +35,8 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
 test('report pickup shows the waiting count',async({page})=>{
   await consolePage(page,true);
   await expect(page.locator('#pickup-queue')).toHaveText('3 reports waiting');
+  await expect(page.locator('#pickup-storage')).toContainText('Contacts 1,200');
+  await expect(page.locator('#pickup-storage')).toContainText('2 eligible for archive');
   await expect(page.getByRole('heading',{name:'Prepare another document demo'})).toHaveCount(0);
 });
 

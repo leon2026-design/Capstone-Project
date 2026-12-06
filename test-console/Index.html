@@ -14,7 +14,8 @@ body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 
 <button id="daily-on" disabled>Enable daily pickup at 4 p.m.</button><button id="daily-off" disabled>Turn off automation</button>
 <p id="daily-status" role="status">Reading schedule…</p>
 <p id="pickup-last-result"></p>
-<button id="queue-refresh">Refresh queue</button><p id="pickup-queue" role="status"></p></section>
+<button id="queue-refresh">Refresh queue</button><p id="pickup-queue" role="status"></p>
+<p id="pickup-storage" hidden></p></section>
 <section class="service"><h2>MLC Works</h2>
 <p>Test existing-work decisions and prepare a fictional bulk registration workbook.</p>
 <p><a id="mlc-dev" href="<?= appUrl ?>?workflow=mlc" target="_top">Open MLC bulk registration test</a></p>
@@ -117,6 +118,21 @@ function pickupRpc() {
     el('pickup-last-result').textContent = state.lastResult || '';
     const count = state.queuedCount || 0;
     el('pickup-queue').textContent = count + (count === 1 ? ' report waiting' : ' reports waiting');
+    const storage = state.storage;
+    const storageStatus = el('pickup-storage');
+    storageStatus.hidden = !storage;
+    if (storage) {
+      const cells = value => Number(value).toLocaleString();
+      const archive = storage.archive;
+      const totals = Number.isFinite(storage.contactsCells) && Number.isFinite(storage.extractionCells)
+        ? 'Allocated cells · Contacts ' + cells(storage.contactsCells) +
+        ' · Extraction ' + cells(storage.extractionCells) +
+        (storage.extractionMs === null ? '' : ' · Last extraction batch ' + (storage.extractionMs / 1000).toFixed(1) + 's') +
+        (storage.researchMs === null ? '' : ' · Last research batch ' + (storage.researchMs / 1000).toFixed(1) + 's') +
+        (archive ? ' · Last log check: ' + archive.count +
+          (archive.pending ? ' awaiting archive recovery' : archive.mode === 'archive' ? ' archived' : ' eligible for archive') : '') : '';
+      storageStatus.textContent = storage.needsAttention ? 'Storage check needs attention. ' + totals : totals;
+    }
   }).withFailureHandler(error => {
     pickupChecking = false;
     el('daily-status').textContent = (error.message || 'Schedule unavailable.') + ' Refresh to check.';

@@ -310,6 +310,7 @@ function mosAdvanceDocumentTest(runId) {
   return mosAdvanceDocument_(runId, null);
 }
 function mosAdvanceDocument_(runId, pickupId) {
+  const started = Date.now();
   let owned = null;
   try {
     owned = mosDocumentLock_(() => {
@@ -406,7 +407,10 @@ function mosAdvanceDocument_(runId, pickupId) {
       });
       return {ready: false, code};
     }
-  } finally { MOS_DOCUMENT_EXECUTION = null; }
+  } finally {
+    MOS_DOCUMENT_EXECUTION = null;
+    if (owned && typeof mosStorageRecordBatch_ === 'function') mosStorageRecordBatch_(owned.phase, Date.now() - started);
+  }
   return mosGetDocumentStatus();
 }
 /** Called immediately before each paid request. STARTED is persisted first. */

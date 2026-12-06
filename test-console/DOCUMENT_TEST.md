@@ -74,3 +74,24 @@ For the DEV check, queue two approved sample PDFs and cancel the first once it
 starts. Reopen the console after a pickup tick to check that the second advances.
 Refresh the queue and confirm the first is still excluded. Use **Pause** instead
 when you intend to **Resume** the same report later.
+
+## Spreadsheet storage
+
+Daily pickup records allocated cells across the Contacts and Extraction workbooks
+and the latest extraction and research batch durations. Elapsed time includes
+provider wait time.
+
+Once every 30 days, the idle worker previews the oldest error log rows older
+than 30 days. In DEV, the script owner can set the Script Property
+`MOS_STORAGE_ARCHIVE_MODE` to `archive` after reviewing the preview. With this
+setting, it copies and verifies up to 250 rows per daily pass before removing
+them from `Marketing_Run_Log`. A full pass continues with the next daily pickup.
+Archives are monthly Google Sheets in the configured shared project folder.
+The Contacts workbook links them from `MOS_Storage_Archives`.
+
+Schedule this while the source log is managed by MOS. The script lock coordinates
+MOS writes. Avoid editing the diagnostic log during a storage pass. A changed
+source, unexpected columns, formulas, notes, or a mismatched archive copy stops
+maintenance. Check the Apps Script execution log if the archive stays pending.
+The maintenance path only operates on the Marketing error log. Contacts,
+report fingerprints, import links, usage, jobs, and review evidence are retained.
