@@ -1,6 +1,25 @@
 # Reviewed audio in the live Mediabase form
 
-Run from mediabase-agent:
+## Start audio intake at Windows sign-in
+
+From PowerShell in the repository’s `mediabase-agent` directory, run this once:
+
+```powershell
+npm ci
+npx playwright install chromium
+.\scripts\install-audio-intake-startup.ps1
+```
+
+The installer starts audio intake now and creates a per-user Startup shortcut.
+Open **Mediabase → Open real audio intake** in MOS on that computer. The worker
+listens at `http://127.0.0.1:4318/`, and its log is in
+`%LOCALAPPDATA%\MOS\audio-intake.log`. Run the installer again after moving the
+checkout. To disable automatic startup, remove **MOS Audio Intake** from
+`shell:startup`.
+
+## Start manually for a development test
+
+Open a terminal in `mediabase-agent`. On macOS or Linux, run:
 
     MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake
 

@@ -1304,6 +1304,15 @@ function djEnrichmentProcessQueued(ss, providers, options) {
 					)
 			});
 		} catch (error) {
+			if (error?.message === "DOCUMENT_CANCELLED_BY_USER") {
+				djEnrichmentUpdateJob(ss, jobId, row => {
+					row[5] = "QUEUED";
+					row[6] = Number(claimed[6]) - 1;
+					row[8] = djEnrichmentNow();
+					return row;
+				});
+				throw error;
+			}
 			const retryable = !!(error && error.retryable);
 			const current = djEnrichmentFindJobRecord(ss, jobId);
 			const attempts = current ? Number(current.row[6]) || 0 : maxAttempts;

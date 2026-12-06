@@ -119,7 +119,8 @@ function mosPickupScanInput_(p, ctx, run) {
     const file = files.next(), id = file.getId(), key = MOS_PICKUP.item + id;
     if (file.isTrashed()) continue;
     present.add(id);
-    if (existing[key] || (run?.documentId === id && run.state !== 'COMPLETE')) continue;
+    if (existing[key] || existing[MOS_DOCUMENT_CANCELLED_FILE + id] ||
+        (run?.documentId === id && run.state !== 'COMPLETE')) continue;
     // Use creation time to order uploads first seen on the same scan. Moves into this
     // folder between scans do not expose an exact arrival time through DriveApp.
     additions[key] = JSON.stringify({id, at,
@@ -159,7 +160,7 @@ function mosPickupNext_(p) {
 
 function mosPickupFinish_(p, id, message) {
   p.deleteProperty(MOS_PICKUP.item + id);
-  p.deleteProperty(MOS_PICKUP.active);
+  if (p.getProperty(MOS_PICKUP.active) === id) p.deleteProperty(MOS_PICKUP.active);
   p.setProperty(MOS_PICKUP.lastResult, message);
 }
 
@@ -174,6 +175,16 @@ function mosPickupStep_(p, job) {
     return 'Recovered the previous document setup.';
   }
   const run = mosDocumentRead_();
+  if (mosDocumentWasCancelled_(job.id)) {
+    if (run?.documentId === job.id && run.lease?.expiresAt > Date.now()) {
+      return 'Cancelling a report. An active batch is finishing.';
+    }
+    mosDocumentLock_(() => mosPickupFinish_(p, job.id, 'Report cancelled.'));
+    return 'Report cancelled.';
+  }
+  if (run?.state === 'CANCELLED' && run.lease?.expiresAt > Date.now()) {
+    return 'Cancelling a report. An active batch is finishing.';
+  }
   if (run && run.documentId === job.id && run.state === 'COMPLETE') {
     // A completed PDF can be put back in Input. Archive it again without research.
     const ctx = mosDocumentContext_();
@@ -186,7 +197,7 @@ function mosPickupStep_(p, job) {
     mosDocumentLock_(() => mosPickupFinish_(p, job.id, message));
     return message;
   }
-  if (run && run.state !== 'COMPLETE') {
+  if (run && !mosDocumentTerminal_(run)) {
     if (!run.scheduled || run.documentId !== job.id || run.state === 'PAUSED') {
       throw Error('FINISH_OR_RESUME_CURRENT_DOCUMENT');
     }
@@ -198,25 +209,28 @@ function mosPickupStep_(p, job) {
       if (checkpoint?.state !== 'IMPORTED') {
         const stopped = mosDocumentLock_(() => {
           const current = mosDocumentRead_();
+          if (current?.runId === run.runId && current.state === 'CANCELLED') return 'cancelled';
           mosDocumentRequire_(current?.runId === run.runId && current.state === 'RUNNING' && !current.lease,
             'DOCUMENT_RUN_MISMATCH');
           if (p.getProperty('MA_JOB_' + job.id) || p.getProperty('MA_REPORT_' + job.id)) {
             current.state = 'PAUSED'; current.code = 'QUEUED_PDF_MOVED_OR_CHANGED';
             mosDocumentSave_(current);
-            return true;
+            return 'paused';
           }
           current.state = 'COMPLETE'; current.phase = 'COMPLETE'; current.code = 'REMOVED_BEFORE_EXTRACTION';
           current.eligibilityDigest = mosDocumentDigest_([]);
           mosDocumentSave_(current);
           mosPickupFinish_(p, job.id, 'Skipped a PDF removed before extraction began.');
-          return false;
+          return 'removed';
         });
-        if (stopped) throw Error('QUEUED_PDF_MOVED_OR_CHANGED');
+        if (stopped === 'cancelled') return 'Cancelling a report.';
+        if (stopped === 'paused') throw Error('QUEUED_PDF_MOVED_OR_CHANGED');
         return 'Skipped a PDF removed before extraction began.';
       }
     }
     const result = mosAdvanceDocument_(run.runId, job.id);
     mosDocumentRequire_(result.ready, result.code || 'DOCUMENT_STEP_FAILED');
+    if (result.run.state === 'CANCELLED') return 'Cancelling a report.';
     mosDocumentRequire_(result.run.state !== 'PAUSED', result.run.code || 'DOCUMENT_PAUSED');
     return 'Processing a report.';
   }
@@ -264,6 +278,7 @@ function mosPickupBatch_(event) {
   } finally {
     mosDocumentLock_(() => {
       if (work.recovery !== p.getProperty(MOS_PICKUP.ticket)) return;
+      if (mosDocumentWasCancelled_(work.job.id) && !delay) { delay = 1; message = 'Cancelling a report.'; }
       p.setProperty(MOS_PICKUP.status, message || 'Processing interrupted.');
       mosPickupSchedule_(p.getProperty(MOS_PICKUP.clock) ? delay : 0);
     });
