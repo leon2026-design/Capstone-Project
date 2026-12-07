@@ -67,6 +67,16 @@ function mosGetSetupStatus() {
   return {consoleVersion: '1', configuration: mosValidateConfiguration(), workflows: mosListWorkflows()};
 }
 
-function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index').setTitle('Music Operations Suite — DEV Test Console');
+// Only static template calls include HTML. Request parameters select a view, never a file.
+function mosView_(name) {
+  return HtmlService.createHtmlOutputFromFile(name).getContent();
+}
+
+function doGet(e) {
+  const workflow = e?.parameter?.workflow;
+  const page = HtmlService.createTemplateFromFile('Index');
+  page.initialView = ['reports', 'mlc', 'developer'].includes(workflow) ? workflow : 'overview';
+  return page.evaluate()
+    .setTitle(workflow === 'mlc' ? 'MLC Works — MOS DEV' : 'Music Operations Suite — DEV')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }

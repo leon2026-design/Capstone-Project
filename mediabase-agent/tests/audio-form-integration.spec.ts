@@ -205,7 +205,7 @@ test('folder to reviewed form attaches the selected file, never submits and inva
   await form.locator('[name=submitterName]').fill(fields.submitterName);
   await form.locator('[name=email]').fill(fields.email);
   await form.locator('[name=reviewerName]').fill('Fictional Reviewer');
-  await form.locator('[name=officialReleaseDate]').fill(fields.officialReleaseDate);
+  await form.locator('[name=officialReleaseDate]').fill('2026-12-02');
 
   for (const key of [
     'generativeAiAudioDeclaration', 'independentLabelDeclaration',
@@ -306,7 +306,7 @@ test('only explicit release dates prefill, including when recording date also ex
   const releaseDate = dateFrame('TDRL', '2026-02-04');
   const variants = [
     { filename: '1-recording-date.mp3', frames: [recordingDate], expected: '' },
-    { filename: '2-release-date.mp3', frames: [recordingDate, releaseDate], expected: '02/04/2026' }
+    { filename: '2-release-date.mp3', frames: [recordingDate, releaseDate], expected: '2026-02-04' }
   ];
   await page.locator('#files').setInputFiles(variants.map(variant => ({
     name: variant.filename,
@@ -327,6 +327,13 @@ test('only explicit release dates prefill, including when recording date also ex
       .getByRole('button', { name: 'Review & fill form', exact: true }).click();
     await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue(variant.expected);
   }
+  await page.locator('#audio-review [name=officialReleaseDate]').fill('2027-04-09');
+  await page.getByText('Apply release date to album tracks').click();
+  await page.getByLabel(variants[0].filename, {exact:true}).check();
+  await page.getByRole('button', {name:'Apply date to checked tracks'}).click();
+  await page.getByRole('button', { name: 'Return to audio intake', exact: true }).click();
+  await page.getByRole('row').filter({hasText:variants[0].filename}).getByRole('button',{name:'Review & fill form'}).click();
+  await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue('2027-04-09');
 });
 
 test('versions sharing an ISRC retain separate recording identities', async () => {

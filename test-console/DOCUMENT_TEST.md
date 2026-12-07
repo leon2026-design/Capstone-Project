@@ -1,6 +1,14 @@
 # One real-document DEV test
 
-This controller processes one PDF using the existing Marketing Agent. It is separate from Node fixture regression tests and requires no local worker. Start full document test starts the manual workflow. The separate daily pickup control enables a background scan of MOS DEV Input around 6 p.m. Eastern. It queues new PDFs and schedules successive processing and research batches without an open page. Daily pickup keeps the configured extraction and contacts spreadsheet IDs across reports. A new report gets an extraction tab, and confirmed contacts are added or matched in the shared database. The scheduled run tracks contacts linked to that report and reuses completed research. Turn off automation cancels future scheduled work.
+**Start full document test** runs the manual one-PDF demo. It is separate from Node fixture regression tests and requires no local worker.
+
+**Daily report pickup** begins processing around 4 p.m. Eastern and works through the queue one PDF at a time. It keeps the configured extraction and contacts spreadsheets. Each new PDF gets its own extraction tab. Contact and campaign history accumulate in the shared database, and the scheduled run reuses completed research for contacts already linked to that report.
+
+The daily trigger checks MOS DEV Input around 4 p.m. Eastern. While the queue is processing, a separate five-minute scan picks up additional PDFs. The worker schedules its next normal step after one minute and continues independently of the scan. Once the queue drains, new uploads wait for the next daily pickup.
+
+Files first seen together are ordered by Drive creation time, with a file ID tie-breaker. A pre-existing file moved into Input can have an older creation time. Waiting reports removed from Input are skipped. Once extraction has a checkpoint, restore a missing PDF to Input and click **Resume** to continue safely. Avoid replacing a queued or completed file in place. Upload revisions as new PDFs. Identical files are archived without repeating extraction or research.
+
+**Pause extraction** and **Pause research** let the active batch finish before stopping. **Turn off automation** cancels future scheduled work.
 
 Approved experiment settings: five distinct contacts per invocation (some invocations may process fewer when time runs out), extraction effort `low`, research effort `medium`, no dollar cap. The whole document's eligible imported contacts are processed over successive invocations. Each contact can have multiple platform jobs; those are not separate contacts. Policy exclusions and unusable identities are recorded separately. Research completion does not imply identity verification, independent factual correctness, or that a profile was found. Human review/publication policy is unchanged.
 
@@ -21,7 +29,7 @@ The Apps Script manifest requires Drive, Sheets write, and external-request scop
 3. Put exactly one PDF copy in **MOS DEV Input**. Other files, a second PDF, or a changed source stop the run. Do not upload the historical original itself if it must remain in its historical folder: upload/copy it instead. The selected DEV copy is moved to DEV Processed after successful import.
 4. Open the updated console. It should display ready for one document; no run and no API requests yet. Press **Start full document test**, accept the explicit uncapped paid-run confirmation, and keep the page open.
 5. Watch extraction sections, imported contacts, eligible/excluded counts, distinct contacts researched, platform job count, candidates, API requests, tokens and searches. The Import checkpoint must be `IMPORTED` and `archived:true` before research starts.
-6. **Pause** prevents new paid requests; already sent requests may finish and incur cost. Closing the page stops scheduling more batches after any current invocation. Reopen and **Resume** to continue. If a client loses the response, wait up to seven minutes for the lease. An expired execution pauses for review instead of automatically repeating uncertain work. Never clear checkpoints, jobs or the database to recover.
+6. **Pause extraction** or **Pause research** stops subsequent batches after the current invocation finishes. The current batch can still make paid requests. Closing the page stops scheduling more batches after any current invocation. Reopen and **Resume** to continue. If a client loses the response, wait up to seven minutes for the lease. An expired execution pauses for review instead of automatically repeating uncertain work. Never clear checkpoints, jobs or the database to recover.
 
 Start refuses a database/extraction spreadsheet with existing data or stale extraction/cohort state. It only initializes missing Master_Contacts headers in an empty approved DEV database. It does not reset resources. Start is idempotent within a prepared session. After completion, use the explicit next-document setup below to bind fresh spreadsheets and archive the old session.
 
@@ -51,33 +59,41 @@ Keep `MOS_LIVE_OPERATIONS_ENABLED`, `MOS_PAID_EXPERIMENTS_ENABLED`, `MOS_PRODUCT
 
 Run `node --test local-tests/*.cjs` and the focused console browser tests. `DocumentRun.test.cjs` uses the existing Apps Script VM/Sheets fixture: full 5/5/1 progression, idempotent Start, pause/resume, active/expired leases, explicit approvals, resource isolation, changed-document/cohort rejection, usage accounting, incomplete prices, and secret-free errors. Browser tests mock Google RPC; they prove UI dispatch/consent, not live provider behavior. No paid execution is part of these checks.
 
-## Prepare another sponsor demo
+## Process or cancel queued reports
 
-Finish the existing run first. Create two genuinely empty spreadsheets (no headers),
-with names beginning `MOS DEV `, inside the same Extraction and Contacts folders
-as the currently configured spreadsheets. Paste their links in **Prepare another
-document demo** and confirm **Prepare next document**. Setup rejects reused IDs,
-nonempty sheets, wrong folders, unfinished runs and outstanding engine leases.
+Add PDFs to MOS DEV Input. With **Daily report pickup** enabled, Apps Script
+scans the folder and works through the reports in order after the daily trigger.
+All reports use the same extraction and contacts spreadsheets. You can close the
+console while pickup runs and reopen it to check progress.
 
-Setup writes and reads back a private JSON checkpoint archive in the approved
-Processed folder before changing active bindings. Previous spreadsheets, data,
-PDFs and usage sheets are not changed. Only archived session checkpoint keys are
-removed from active Script Properties; keys, models and generic safety flags are
-retained. Archive files contain private run state; keep them private and out of Git.
-Do not rerun the old private configurator: it targets the original spreadsheets.
+Use **Cancel report** and confirm to stop the current report. Saved rows, review
+candidates, and usage receipts stay available. Any request already in flight can
+finish and incur charges. After that batch releases its lease, daily pickup moves
+on to the next waiting PDF. The cancelled Drive file is skipped on future scans.
+An unimported PDF stays in Input so you can remove it or inspect it later.
 
-If setup is interrupted, document calls and fixture dispatch fail closed. Reopen
-the page and use the same pending setup, shown in the form, to finish it. Never
-clear the setup guard or manually delete checkpoint properties.
+For the DEV check, queue two approved sample PDFs and cancel the first once it
+starts. Reopen the console after a pickup tick to check that the second advances.
+Refresh the queue and confirm the first is still excluded. Use **Pause** instead
+when you intend to **Resume** the same report later.
 
-After setup, add exactly one PDF to Input, refresh, and separately confirm Start.
-Extraction imports the report; research pauses after each invocation that makes
-progress (up to five contacts). Review results/usage, then explicitly choose
-**Continue next batch**. This is not a dollar spending cap: extraction and each
-contact can make multiple paid requests. Nothing runs merely by preparing sheets
-or dropping a PDF into Input. The page must stay open for each active batch.
+## Spreadsheet storage
 
-Deployment requires the updated `DocumentRun.js`, `Bridge.js`, and `Index.html`
-in the existing reviewed private staging project and an owner-published web-app
-version. No new scopes or triggers are needed. Closing old console tabs avoids
-old polling code continuing against the new version.
+Daily pickup records allocated cells across the Contacts and Extraction workbooks
+and the latest extraction and research batch durations. Elapsed time includes
+provider wait time.
+
+Once every 30 days, the idle worker previews the oldest error log rows older
+than 30 days. In DEV, the script owner can set the Script Property
+`MOS_STORAGE_ARCHIVE_MODE` to `archive` after reviewing the preview. With this
+setting, it copies and verifies up to 250 rows per daily pass before removing
+them from `Marketing_Run_Log`. A full pass continues with the next daily pickup.
+Archives are monthly Google Sheets in the configured shared project folder.
+The Contacts workbook links them from `MOS_Storage_Archives`.
+
+Schedule this while the source log is managed by MOS. The script lock coordinates
+MOS writes. Avoid editing the diagnostic log during a storage pass. A changed
+source, unexpected columns, formulas, notes, or a mismatched archive copy stops
+maintenance. Check the Apps Script execution log if the archive stays pending.
+The maintenance path only operates on the Marketing error log. Contacts,
+report fingerprints, import links, usage, jobs, and review evidence are retained.

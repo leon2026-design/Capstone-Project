@@ -1,0 +1,118 @@
+<section id="mlc" hidden>
+  <header class="row">
+    <h1 tabindex="-1">MLC Works</h1>
+    <a href="https://portal.themlc.com/search#work" target="_blank" rel="noopener">Public MLC Work Search ↗</a>
+  </header>
+  <p class="notice"><strong>Fictional data for inspection only.</strong> Do not upload the test workbook to The MLC.</p>
+  <div class="panel">
+    <div class="row">
+      <h2>Example Sheet</h2>
+      <div class="actions">
+        <a class="button" id="sheet" target="_blank" rel="noopener" hidden>Open example Sheet</a>
+        <button id="create" class="primary" hidden>Create example Sheet</button>
+        <button id="refresh-sheet">Refresh from Sheet</button>
+      </div>
+    </div>
+    <p id="sheet-status" role="status"></p>
+    <div id="work-list" class="tablewrap" hidden>
+      <table id="review">
+        <thead><tr><th>Work</th><th>Lookup</th><th>Required action</th><th>Recordings</th></tr></thead>
+        <tbody id="work-rows"></tbody>
+      </table>
+    </div>
+    <div class="row" id="export" hidden>
+      <p id="count"></p>
+      <button id="download" class="primary" disabled>Download test workbook</button>
+    </div>
+    <p id="download-status" role="status"></p>
+  </div>
+  <details class="help">
+    <summary>How to test</summary>
+    <ol>
+      <li>Create or open the example Sheet. Check the new, existing, ambiguous and missing-share cases.</li>
+      <li>With the original examples, verify that only Fictional Night Signal appears in the workbook, with two writer rows and its primary recording.</li>
+      <li>If you can edit the Sheet, set its approved work to AMBIGUOUS and refresh. Download should become unavailable. Restore NEW_CONFIRMED and refresh again.</li>
+    </ol>
+  </details>
+</section>
+<script>
+const mlc = (() => {
+  const labels = {NEW_CONFIRMED: 'New confirmed', EXISTING: 'Existing', AMBIGUOUS: 'Ambiguous', LOOKUP_ERROR: 'Search unavailable'};
+  let pending = false, exportCount = 0;
+
+  function render(data) {
+    el('create').hidden = data.configured;
+    el('export').hidden = el('work-list').hidden = !data.configured;
+    sheetLink(el('sheet'), data.sheetUrl);
+    el('work-rows').replaceChildren();
+    exportCount = 0;
+    if (!data.configured) {
+      el('sheet-status').textContent = 'Create a fictional example Sheet to review works.';
+      return;
+    }
+    el('sheet-status').textContent = '';
+    let ready = 0;
+    for (const work of data.works) {
+      const row = el('work-rows').insertRow();
+      const title = row.insertCell();
+      title.textContent = work.title;
+      if (work.id) append(title, 'small', work.id);
+      const lookup = row.insertCell();
+      const eligible = work.exportRows.length > 0;
+      const tone = eligible ? 'good' : work.lookup === 'EXISTING' ? '' : 'warning';
+      append(lookup, 'span', labels[work.lookup] || 'Not checked', 'tag ' + tone);
+      if (work.songCode) append(lookup, 'small', work.songCode);
+      const action = row.insertCell();
+      action.textContent = eligible ? 'Ready for export · ' + work.controlledShare + '% controlled' : work.issues[0];
+      if (work.issues.length > 1) {
+        const more = append(action, 'details', '', 'help');
+        append(more, 'summary', (work.issues.length - 1) + ' more');
+        const list = append(more, 'ul', '');
+        work.issues.slice(1).forEach(issue => append(list, 'li', issue));
+      }
+      const recordings = row.insertCell();
+      recordings.dataset.label = 'Recordings';
+      recordings.textContent = work.recordingCount;
+      if (eligible) ready++;
+      exportCount += work.exportRows.length;
+    }
+    el('count').textContent = ready + ' of ' + data.works.length + ' works ready · ' + exportCount + ' workbook rows.' +
+      (exportCount > 300 ? ' Reduce the batch to 300 rows.' : '');
+  }
+
+  async function request(action) {
+    if (pending || (action === 'download' && el('download').disabled)) return;
+    pending = true;
+    const labels = {create: 'Creating…', 'refresh-sheet': 'Refreshing…', download: 'Preparing workbook…'};
+    const restore = loading(el(action), labels[action]);
+    el('create').disabled = el('refresh-sheet').disabled = el('download').disabled = true;
+    el('download-status').textContent = '';
+    el('sheet-status').classList.remove('error');
+    try {
+      if (action === 'download') {
+        const file = await rpc(server => server.mosMlcDownloadDemo());
+        const bytes = Uint8Array.from(atob(file.base64), value => value.charCodeAt(0));
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([bytes], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+        link.download = file.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        el('download-status').textContent = 'Downloaded ' + file.rows + ' fictional workbook rows.';
+      } else {
+        render(await rpc(server => action === 'create' ? server.mosMlcSetupDemo() : server.mosMlcReadDemo()));
+      }
+    } catch (error) {
+      exportCount = 0;
+      el('sheet-status').classList.add('error');
+      el('sheet-status').textContent = (error.message || 'Sheet unavailable.') + ' Check the Sheet and refresh before downloading.';
+    } finally {
+      pending = false;
+      restore();
+      el('create').disabled = el('refresh-sheet').disabled = false;
+      el('download').disabled = exportCount < 1 || exportCount > 300;
+    }
+  }
+  for (const id of ['create', 'refresh-sheet', 'download']) el(id).onclick = () => request(id);
+  return {read: () => request('refresh-sheet')};
+})();
+</script>

@@ -129,7 +129,11 @@ function runMarketingAgent() {
     return stats;
   } catch (error) {
     if (error && typeof error.message === "string") error.message = marketingRedact_(error.message);
-    logMarketingFailure_("RUN", "", error);
+    try {
+      logMarketingFailure_("RUN", "", error);
+    } catch (logError) {
+      console.error("Could not write Marketing_Run_Log: " + marketingRedact_(String(logError.message)));
+    }
     throw error;
   } finally {
     marketingReleaseRun_(run);
@@ -282,6 +286,7 @@ function marketingRefreshActionable_(db, source) {
     );
 
     const rows = [];
+    const verifiedByContact = djSocialProfilesByContact_(db);
     const socialCandidates = marketingReadSocialCandidates_(db);
     const research = marketingReadResearchProgress_(db);
     const historyNotes = new Map();
@@ -294,7 +299,7 @@ function marketingRefreshActionable_(db, source) {
         trimCellText(row[master.columns[header]]);
 
       const id = get("Contact ID");
-      const verified = djSocialProfileGetVerified(db, id);
+      const verified = verifiedByContact.get(id) || [];
 
       const socialAccounts = marketingSocialAccountsDisplay_(
         get("Social Accounts"),

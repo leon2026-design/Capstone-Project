@@ -17,7 +17,7 @@ const HEADERS = [
 
 const REPORT_HEADERS = [
     'Name / DJ Alias', 'Radio Station', 'Email Address',
-    'Phone Number', 'Social Media Account',
+    'Phone Number', 'Social Media Account', 'City', 'Country',
     'Campaign / Release', 'Rating', 'Comments',
     'Report Source ID', 'Report Source URL', 'Report Extracted At'
 ];
@@ -308,6 +308,7 @@ function setup() {
     }
 
     return {
+        books,
         master,
         context,
         addReport,
@@ -553,3 +554,92 @@ test(
         assert.equal(t.isLocked(), false);
     }
 );
+
+test('a shared name, city and country without a strong identifier stays in review', () => {
+    for (const email of ['', 'bookings@station.test', 'N/A']) {
+        const t = setup();
+        const shared = {
+            'Radio Station': '', 'Email Address': email, 'Phone Number': '',
+            'Social Media Account': '', City: 'Columbus', Country: 'US'
+        };
+        t.addReport(report(shared), 101);
+        assert.equal(t.importTab(101).created, 1);
+        t.addReport(nextReport({...shared, Country: 'United States'}), 102);
+        const stats = t.importTab(102);
+        assert.equal(stats.matched, 0);
+        assert.equal(stats.created, 0);
+        assert.equal(stats.review, 1);
+        assert.equal(JSON.parse(t.contact()['Campaign History Data']).length, 1);
+        assert.equal(t.logs().find(row => row.Outcome === 'Review identity')['Contact IDs'], t.contact()['Contact ID']);
+    }
+});
+
+test('an independently verified social profile can link a new report without overwriting contact fields', () => {
+    const t = setup();
+    const profileUrl = 'https://instagram.com/djalex';
+    t.addReport(report({'Social Media Account': ''}), 101);
+    assert.equal(t.importTab(101).created, 1);
+    const id = t.contact()['Contact ID'];
+    const profiles = t.books.DATABASE.insertSheet('DJ_Social_Profiles');
+    profiles.rows.push(
+        ['Profile ID', 'Observation ID', 'Platform', 'Profile URL', 'Evidence Source'],
+        ['p1', 'obs1', 'INSTAGRAM', profileUrl, 'Human review', '', '', '', '', id, 'VERIFIED']
+    );
+    t.addReport(nextReport({'Email Address': '', 'Social Media Account': profileUrl}), 102);
+    assert.equal(t.importTab(102).matched, 1);
+    assert.equal(t.contact()['Contact ID'], id);
+    assert.equal(t.contact()['Social Accounts'], '');
+    assert.equal(JSON.parse(t.contact()['Campaign History Data']).length, 2);
+    assert.equal(JSON.parse(t.logs().find(row => row.Outcome === 'Matched').Details).matchingRule, 'VERIFIED_SOCIAL_PROFILE');
+});
+
+test('contact import grows a full 1,921-row grid and reads the social profile table once', () => {
+    const t = setup();
+    for (let i = 1; i <= 1920; i++) {
+        t.master.rows.push(['CT-old-' + i, 'Existing ' + i]);
+    }
+    t.master.maxRows = 1921;
+    const grow = t.master.insertRowsAfter.bind(t.master);
+    let growthCalls = 0;
+    t.master.insertRowsAfter = (...args) => {
+        growthCalls++;
+        return grow(...args);
+    };
+    const profiles = t.books.DATABASE.insertSheet('DJ_Social_Profiles');
+    profiles.rows.push(['Profile ID'], ['p1', '', 'INSTAGRAM', 'https://instagram.com/test', '', '', '', '', '', 'CT-old-1', 'VERIFIED']);
+    const getRange = profiles.getRange.bind(profiles);
+    let profileReads = 0;
+    profiles.getRange = (...args) => {
+        profileReads++;
+        return getRange(...args);
+    };
+    const tab = t.addReport(report(), 101);
+    const second = report({'Name / DJ Alias': 'DJ Riley', 'Email Address': 'riley@example.test',
+        'Phone Number': '', 'Social Media Account': ''});
+    tab.rows.push(REPORT_HEADERS.map(header => second[header] ?? ''));
+    const stats = t.importTab(101);
+    assert.equal(stats.created, 2);
+    assert.equal(profileReads, 1);
+    assert.equal(growthCalls, 1);
+    assert.equal(t.master.getLastRow(), 1923);
+    assert.ok(t.master.getMaxRows() >= 1923);
+    assert.match(t.master.rows[1921][0], /^CT-/);
+});
+
+test('capacity failure is explicit, preserves existing contacts and allows retry', () => {
+    const t = setup();
+    t.master.maxRows = 1;
+    const grow = t.master.insertRowsAfter.bind(t.master);
+    t.master.insertRowsAfter = () => {};
+    t.addReport(report(), 101);
+    assert.throws(() => t.importTab(101), {code: 'SHEET_CAPACITY_FAILED', message: /Master_Contacts.*2 rows.*available: 1/});
+    assert.equal(t.master.getLastRow(), 1);
+    assert.equal(t.isLocked(), false);
+    t.master.insertRowsAfter = (at, count) => {
+        if (count > 1) throw Error('Cannot reserve spare capacity');
+        grow(at, count);
+    };
+    assert.equal(t.importTab(101).created, 1);
+    assert.equal(t.master.getLastRow(), 2);
+    assert.equal(t.master.getMaxRows(), 2);
+});

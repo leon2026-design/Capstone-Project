@@ -1,12 +1,13 @@
 /** MOS DEV clock handlers. Each pending PDF has a durable entry until its session completes. */
 const MOS_PICKUP = {
   daily: 'mosDailyPickup_', batch: 'mosPickupBatch_', clock: 'MOS_PICKUP_DAILY_CLOCK',
+  scan: 'mosScanPickup_', scanner: 'MOS_PICKUP_SCAN_CLOCK',
   ticket: 'MOS_PICKUP_BATCH_CLOCK', active: 'MOS_PICKUP_ACTIVE', item: 'MOS_PICKUP_PDF_',
-  status: 'MOS_PICKUP_STATUS'
+  status: 'MOS_PICKUP_STATUS', lastResult: 'MOS_PICKUP_LAST_RESULT'
 };
 
-function mosPickupDeleteTimers_(handler, keepId) {
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === handler &&
+function mosPickupDeleteTimers_(handler, keepId, triggers = ScriptApp.getProjectTriggers()) {
+  triggers.filter(t => t.getHandlerFunction() === handler &&
     t.getUniqueId() !== keepId).forEach(t => ScriptApp.deleteTrigger(t));
 }
 
@@ -18,13 +19,27 @@ function mosPickupSchedule_(minutes) {
     id = ScriptApp.newTrigger(MOS_PICKUP.batch).timeBased().after(minutes * 60000).create().getUniqueId();
     p.setProperty(MOS_PICKUP.ticket, id);
   } else p.deleteProperty(MOS_PICKUP.ticket);
-  mosPickupDeleteTimers_(MOS_PICKUP.batch, id);
+  const triggers = ScriptApp.getProjectTriggers();
+  mosPickupDeleteTimers_(MOS_PICKUP.batch, id, triggers);
+  // The worker keeps its own cadence. Only a live queue needs a folder watcher.
+  if (minutes) mosPickupEnsureScanner_(p, triggers);
+  else mosPickupStopScanner_(p, triggers);
   return id;
 }
 
 function mosGetPickupStatus() {
   const p = PropertiesService.getScriptProperties();
-  return {enabled: !!p.getProperty(MOS_PICKUP.clock), message: p.getProperty(MOS_PICKUP.status) || ''};
+  const active = p.getProperty(MOS_PICKUP.active);
+  const entries = mosPickupEntries_(p.getProperties());
+  const status = (p.getProperty(MOS_PICKUP.status) || '').replace(/^(Started|Processing) [\s\S]*/, '$1 a report.');
+  const lastResult = (p.getProperty(MOS_PICKUP.lastResult) || '').replace(/^[\s\S]*: (Report complete\.|Duplicate report skipped\.)$/, '$1');
+  const result = {enabled: !!p.getProperty(MOS_PICKUP.clock), message: status, lastResult,
+    queuedCount: entries.filter(entry => !entry.attention && entry.id !== active).length};
+  const held = entries.filter(entry => entry.attention);
+  if (held.length) result.attention = {count: held.length, token: held[0].requestId, code: held[0].attention};
+  const storage = p.getProperty('MOS_STORAGE_STATUS');
+  if (storage) result.storage = JSON.parse(storage);
+  return result;
 }
 
 function mosSetDailyPickup(enabled) {
@@ -40,7 +55,10 @@ function mosSetDailyPickup(enabled) {
         p.setProperty(MOS_PICKUP.clock, clock);
       }
       mosPickupDeleteTimers_(MOS_PICKUP.daily, clock);
-      p.setProperty(MOS_PICKUP.status, 'Waiting for the daily pickup.');
+      if (!p.getProperty(MOS_PICKUP.ticket)) {
+        mosPickupStopScanner_(p);
+        p.setProperty(MOS_PICKUP.status, 'Waiting for the daily pickup.');
+      }
     } else {
       p.deleteProperty(MOS_PICKUP.clock);
       mosPickupSchedule_(0);
@@ -49,6 +67,24 @@ function mosSetDailyPickup(enabled) {
     }
     return mosGetPickupStatus();
   });
+}
+
+function mosPickupStopScanner_(p, triggers) {
+  mosPickupDeleteTimers_(MOS_PICKUP.scan, undefined, triggers);
+  p.deleteProperty(MOS_PICKUP.scanner);
+}
+
+function mosPickupHasWork_(p) {
+  return mosPickupEntries_(p.getProperties()).some(entry => !entry.attention);
+}
+
+function mosPickupEnsureScanner_(p, triggers = ScriptApp.getProjectTriggers()) {
+  let id = p.getProperty(MOS_PICKUP.scanner);
+  if (!id || !triggers.some(t => t.getUniqueId() === id && t.getHandlerFunction() === MOS_PICKUP.scan)) {
+    id = ScriptApp.newTrigger(MOS_PICKUP.scan).timeBased().everyMinutes(5).create().getUniqueId();
+    p.setProperty(MOS_PICKUP.scanner, id);
+  }
+  mosPickupDeleteTimers_(MOS_PICKUP.scan, id, triggers);
 }
 
 function mosRequireManualSetup_() {
@@ -64,7 +100,7 @@ function mosRequirePickupItem_(id) {
 }
 
 function mosDailyPickup_(event) {
-  return mosDocumentLock_(() => {
+  const scanned = mosDocumentLock_(() => {
     const p = PropertiesService.getScriptProperties();
     if (!event || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.clock)) return;
     // A partially completed sheet switch can be recovered by its existing worker.
@@ -72,39 +108,109 @@ function mosDailyPickup_(event) {
       mosPickupSchedule_(1);
       return;
     }
-    const ctx = mosDocumentContext_(), run = mosDocumentRead_();
-    const files = ctx.input.getFilesByType('application/pdf');
-    const existing = p.getProperties();
-    const additions = {};
-    while (files.hasNext()) {
-      const file = files.next(), id = file.getId(), key = MOS_PICKUP.item + id;
-      if (file.isTrashed() || existing[key] || run?.documentId === id) continue;
-      additions[key] = JSON.stringify({id, at: Date.now(), requestId: Utilities.getUuid()});
+    const run = mosDocumentRead_();
+    mosPickupScanInput_(p, mosDocumentContext_(), run);
+    if (run?.state === 'PAUSED') {
+      mosPickupStopScanner_(p);
+      return true;
     }
-    if (Object.keys(additions).length) p.setProperties(additions, false);
-    if (Object.keys(additions).length || Object.keys(existing).some(k => k.startsWith(MOS_PICKUP.item))) {
-      if (!p.getProperty(MOS_PICKUP.ticket)) mosPickupSchedule_(1);
+    if (mosPickupHasWork_(p)) {
+      if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
+      else mosPickupEnsureScanner_(p);
       p.setProperty(MOS_PICKUP.status, 'Reports queued for background processing.');
-    } else p.setProperty(MOS_PICKUP.status, 'No new PDFs at the last pickup.');
+    } else {
+      mosPickupStopScanner_(p);
+      p.setProperty(MOS_PICKUP.status, 'No new PDFs at the last pickup.');
+    }
+    return true;
   });
+  if (scanned && typeof mosStorageDaily_ === 'function') mosStorageDaily_(String(event.triggerUid));
+}
+
+// Old installations can still have an all-day scanner. Retire it before opening Drive.
+function mosScanPickup_(event) {
+  return mosDocumentLock_(() => {
+    const p = PropertiesService.getScriptProperties();
+    if (!event || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.scanner)) return;
+    if (!p.getProperty(MOS_PICKUP.clock) || !p.getProperty(MOS_PICKUP.ticket) || !mosPickupHasWork_(p)) {
+      return mosPickupStopScanner_(p);
+    }
+    if (p.getProperty('MOS_DOCUMENT_SWITCH')) return;
+    const run = mosDocumentRead_();
+    if (run?.state === 'PAUSED') return mosPickupStopScanner_(p);
+    mosPickupScanInput_(p, mosDocumentContext_(), run);
+    if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
+  });
+}
+
+function mosPickupScanInput_(p, ctx, run) {
+  const files = ctx.input.getFilesByType('application/pdf');
+  const existing = p.getProperties(), additions = {}, present = new Set();
+  const at = Date.now();
+  while (files.hasNext()) {
+    const file = files.next(), id = file.getId(), key = MOS_PICKUP.item + id;
+    if (file.isTrashed()) continue;
+    present.add(id);
+    if (existing[key] || existing[MOS_DOCUMENT_CANCELLED_FILE + id] ||
+        (run?.documentId === id && run.state !== 'COMPLETE')) continue;
+    // Use creation time to order uploads first seen on the same scan. Moves into this
+    // folder between scans do not expose an exact arrival time through DriveApp.
+    additions[key] = JSON.stringify({id, at,
+      created: file.getDateCreated().getTime(), requestId: Utilities.getUuid()});
+  }
+  if (Object.keys(additions).length) p.setProperties(additions, false);
+  const active = existing[MOS_PICKUP.active];
+  let removed = 0;
+  for (const entry of mosPickupEntries_(existing)) {
+    if (!entry.attention && !entry.checkpoint && entry.id !== active && entry.id !== run?.documentId && !present.has(entry.id)) {
+      p.deleteProperty(MOS_PICKUP.item + entry.id);
+      removed++;
+    }
+  }
+  if (removed) p.setProperty(MOS_PICKUP.lastResult, 'Removed ' + removed + ' waiting report(s) no longer in Input.');
+}
+
+function mosPickupEntries_(properties) {
+  return Object.entries(properties).filter(([key]) => key.startsWith(MOS_PICKUP.item))
+    .map(([,value]) => JSON.parse(value))
+    .sort((a,b) => a.at - b.at || (a.created || a.at) - (b.created || b.at) || a.id.localeCompare(b.id));
+}
+
+function mosPickupHasTicket_(p) {
+  const id = p.getProperty(MOS_PICKUP.ticket);
+  return !!id && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === id && t.getHandlerFunction() === MOS_PICKUP.batch);
 }
 
 function mosPickupNext_(p) {
   const active = p.getProperty(MOS_PICKUP.active);
   if (active && p.getProperty(MOS_PICKUP.item + active)) return JSON.parse(p.getProperty(MOS_PICKUP.item + active));
-  const entries = Object.entries(p.getProperties()).filter(([key]) => key.startsWith(MOS_PICKUP.item))
-    .map(([,value]) => JSON.parse(value)).sort((a,b) => a.at - b.at || a.id.localeCompare(b.id));
+  const entries = mosPickupEntries_(p.getProperties()).filter(entry => !entry.attention);
   if (entries.length) p.setProperty(MOS_PICKUP.active, entries[0].id);
   else p.deleteProperty(MOS_PICKUP.active);
   return entries[0];
 }
 
-function mosPickupFinish_(p, id) {
+function mosPickupFinish_(p, id, message) {
   p.deleteProperty(MOS_PICKUP.item + id);
-  p.deleteProperty(MOS_PICKUP.active);
+  if (p.getProperty(MOS_PICKUP.active) === id) p.deleteProperty(MOS_PICKUP.active);
+  p.setProperty(MOS_PICKUP.lastResult, message);
 }
 
 function mosPickupStep_(p, job) {
+  if (job.checkpoint && !job.attention) {
+    mosDocumentLock_(() => {
+      mosRequirePickupItem_(job.id);
+      const current = mosDocumentRead_();
+      mosDocumentRequire_(!current || mosDocumentTerminal_(current) && !(current.lease?.expiresAt > Date.now()) || current.runId === job.checkpoint.runId,
+        'FINISH_OR_RESUME_CURRENT_DOCUMENT');
+      if (current?.runId !== job.checkpoint.runId) {
+        mosDocumentSave_(mosDocumentTerminal_(job.checkpoint) ? job.checkpoint :
+          Object.assign({}, job.checkpoint, {state:'RUNNING', code:'', lease:null, stalled:0}));
+      }
+      delete job.checkpoint;
+      p.setProperty(MOS_PICKUP.item + job.id, JSON.stringify(job));
+    });
+  }
   const pending = JSON.parse(p.getProperty('MOS_DOCUMENT_SWITCH') || 'null');
   if (pending) {
     mosDocumentRequire_(pending.requestId === job.requestId, 'FINISH_PENDING_DOCUMENT_SETUP_FIRST');
@@ -115,28 +221,83 @@ function mosPickupStep_(p, job) {
     return 'Recovered the previous document setup.';
   }
   const run = mosDocumentRead_();
-  if (run && run.documentId === job.id && run.state === 'COMPLETE') {
-    mosDocumentLock_(() => mosPickupFinish_(p, job.id));
-    return 'Report complete.';
+  if (mosDocumentWasCancelled_(job.id)) {
+    if (run?.documentId === job.id && run.lease?.expiresAt > Date.now()) {
+      return 'Cancelling a report. An active batch is finishing.';
+    }
+    mosDocumentLock_(() => mosPickupFinish_(p, job.id, 'Report cancelled.'));
+    return 'Report cancelled.';
   }
-  if (run && run.state !== 'COMPLETE') {
+  if (run?.state === 'CANCELLED' && run.lease?.expiresAt > Date.now()) {
+    return 'Cancelling a report. An active batch is finishing.';
+  }
+  if (run && run.documentId === job.id && run.state === 'COMPLETE') {
+    // A completed PDF can be put back in Input. Archive it again without research.
+    const ctx = mosDocumentContext_();
+    const file = mosPickupFindInInput_(ctx.input, job.id);
+    if (file) {
+      marketingCheckReportDigest_(marketingFullDigest_(file.getBlob().getBytes()), run.digest);
+      file.moveTo(ctx.output);
+    }
+    const message = run.code === 'DUPLICATE_REPORT_SKIPPED' || file ? 'Duplicate report skipped.' : 'Report complete.';
+    mosDocumentLock_(() => mosPickupFinish_(p, job.id, message));
+    return message;
+  }
+  if (run && !mosDocumentTerminal_(run)) {
     if (!run.scheduled || run.documentId !== job.id || run.state === 'PAUSED') {
       throw Error('FINISH_OR_RESUME_CURRENT_DOCUMENT');
     }
+    // An imported report is expected in Processed even if the last extraction
+    // invocation did not yet persist the transition to the research phase.
+    if (run.phase === 'EXTRACTION' && !run.lease &&
+        !mosPickupFindInInput_(mosDocumentContext_().input, job.id)) {
+      const checkpoint = JSON.parse(p.getProperty('MA_REPORT_' + job.id) || 'null');
+      if (checkpoint?.state !== 'IMPORTED') {
+        const stopped = mosDocumentLock_(() => {
+          const current = mosDocumentRead_();
+          if (current?.runId === run.runId && current.state === 'CANCELLED') return 'cancelled';
+          mosDocumentRequire_(current?.runId === run.runId && current.state === 'RUNNING' && !current.lease,
+            'DOCUMENT_RUN_MISMATCH');
+          if (p.getProperty('MA_JOB_' + job.id) || p.getProperty('MA_REPORT_' + job.id)) {
+            current.state = 'PAUSED'; current.code = 'QUEUED_PDF_MOVED_OR_CHANGED';
+            mosDocumentSave_(current);
+            return 'paused';
+          }
+          current.state = 'COMPLETE'; current.phase = 'COMPLETE'; current.code = 'REMOVED_BEFORE_EXTRACTION';
+          current.eligibilityDigest = mosDocumentDigest_([]);
+          mosDocumentSave_(current);
+          mosPickupFinish_(p, job.id, 'Skipped a PDF removed before extraction began.');
+          return 'removed';
+        });
+        if (stopped === 'cancelled') return 'Cancelling a report.';
+        if (stopped === 'paused') throw Error('QUEUED_PDF_MOVED_OR_CHANGED');
+        return 'Skipped a PDF removed before extraction began.';
+      }
+    }
     const result = mosAdvanceDocument_(run.runId, job.id);
     mosDocumentRequire_(result.ready, result.code || 'DOCUMENT_STEP_FAILED');
+    if (result.run.state === 'CANCELLED') return 'Cancelling a report.';
     mosDocumentRequire_(result.run.state !== 'PAUSED', result.run.code || 'DOCUMENT_PAUSED');
-    return 'Processing ' + result.run.documentName;
+    return 'Processing a report.';
   }
-  mosDocumentContext_();
-  const file = DriveApp.getFileById(job.id);
-  if (file.isTrashed() || !mosDocumentParents_(file, p.getProperty('PARSER_INPUT_FOLDER'))) {
-    mosDocumentLock_(() => mosPickupFinish_(p, job.id));
+  const ctx = mosDocumentContext_();
+  const file = mosPickupFindInInput_(ctx.input, job.id);
+  if (!file) {
+    mosDocumentLock_(() => mosPickupFinish_(p, job.id, 'Skipped a PDF removed from Input.'));
     return 'Skipped a PDF removed from Input.';
   }
   const result = mosStartDocument_(job.id);
   mosDocumentRequire_(result.ready && result.run, result.code || 'DOCUMENT_START_FAILED');
-  return 'Started ' + result.run.documentName;
+  return 'Started a report.';
+}
+
+function mosPickupFindInInput_(input, id) {
+  const files = input.getFilesByType('application/pdf');
+  while (files.hasNext()) {
+    const file = files.next();
+    if (file.getId() === id && !file.isTrashed()) return file;
+  }
+  return null;
 }
 
 function mosPickupBatch_(event) {
@@ -147,22 +308,82 @@ function mosPickupBatch_(event) {
     if (!job) {
       mosPickupSchedule_(0);
       p.setProperty(MOS_PICKUP.status, 'Pickup queue complete.');
-      return;
+      return {idle: true, daily: p.getProperty(MOS_PICKUP.clock)};
     }
     return {job, recovery: mosPickupSchedule_(8)};
   });
   if (!work) return;
-  let delay = 1, message;
+  if (work.idle) {
+    if (typeof mosStorageDaily_ === 'function') mosStorageDaily_(work.daily);
+    return;
+  }
+  let delay = 1, message, failure;
   try { message = mosPickupStep_(p, work.job); }
   catch (error) {
+    failure = error.code || mosDocumentSafeCode_(error);
     delay = 0;
-    message = 'Pickup paused: ' + mosDocumentSafeCode_(error) + '. Check the document run and execution log.';
+    message = error.code === 'DOCUMENT_CONTENT_CHANGED'
+      ? 'Pickup paused because a report was replaced. Restore the original version or upload the revision as a new PDF.'
+      : 'Pickup paused: ' + mosDocumentSafeCode_(error) + '. Check the document run and execution log.';
     console.error(mosRedact_(String(error)));
   } finally {
     mosDocumentLock_(() => {
       if (work.recovery !== p.getProperty(MOS_PICKUP.ticket)) return;
+      if (failure && !p.getProperty('MOS_DOCUMENT_SWITCH') && p.getProperty(MOS_PICKUP.active) === work.job.id) {
+        const run = mosDocumentRead_();
+        const own = run?.scheduled && run.documentId === work.job.id;
+        const job = JSON.parse(p.getProperty(MOS_PICKUP.item + work.job.id));
+        const code = own && run.state === 'PAUSED' ? run.code : failure;
+        const transientCode = ['LOCK_BUSY_RETRYABLE','TEMPORARY_GOOGLE_SERVICE_ERROR'].includes(code);
+        const temporary = transientCode && !(own && run.state === 'PAUSED');
+        if (temporary && (job.retries || 0) < 2) {
+          job.retries = (job.retries || 0) + 1;
+          delay = job.retries * 2;
+          message = 'MOS is busy. Retrying in ' + delay + ' minutes.';
+          p.setProperty(MOS_PICKUP.item + job.id, JSON.stringify(job));
+        } else if ((!run || own || mosDocumentTerminal_(run)) && !(run?.lease?.expiresAt > Date.now()) &&
+            (transientCode || ['DOCUMENT_CONTENT_CHANGED','QUEUED_PDF_MOVED_OR_CHANGED','EXTRACTION_SECTION_FAILED',
+              'NO_PROGRESS_REVIEW_REQUIRED','IMPORTED_COHORT_CHANGED','COHORT_MANIFEST_CHANGED',
+              'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME','DOCUMENT_STEP_FAILED_CHECK_EXECUTION_LOG'].includes(code))) {
+          job.attention = code;
+          job.database = p.getProperty('CONTACT_DATABASE_SPREADSHEET_ID');
+          job.extraction = p.getProperty('SPREADSHEET_DATA_EXTRACTION');
+          if (own) job.checkpoint = run;
+          const updates = {[MOS_PICKUP.item + job.id]: JSON.stringify(job), [MOS_PICKUP.active]: ''};
+          if (own) updates[MOS_DOCUMENT_STATE] = 'null';
+          p.setProperties(updates, false);
+          console.warn('MOS pickup held report ' + job.id + ' (' + code + ').');
+          delay = 1;
+          message = 'A report needs attention. Continuing with the queue.';
+        }
+      }
+      if (mosDocumentWasCancelled_(work.job.id) && !delay) { delay = 1; message = 'Cancelling a report.'; }
       p.setProperty(MOS_PICKUP.status, message || 'Processing interrupted.');
       mosPickupSchedule_(p.getProperty(MOS_PICKUP.clock) ? delay : 0);
     });
   }
+}
+
+function mosRetryPickupReport(token) {
+  return mosDocumentLock_(() => {
+    const p = PropertiesService.getScriptProperties();
+    mosDocumentRequire_(!!p.getProperty(MOS_PICKUP.clock), 'PICKUP_STOPPED');
+    const job = mosPickupEntries_(p.getProperties()).find(entry => entry.attention && entry.requestId === token);
+    mosDocumentRequire_(!!job, 'REFRESH_QUEUE_BEFORE_RETRY');
+    mosDocumentRequire_(job.database === p.getProperty('CONTACT_DATABASE_SPREADSHEET_ID') &&
+      job.extraction === p.getProperty('SPREADSHEET_DATA_EXTRACTION'), 'RESTORE_REPORT_SPREADSHEETS_BEFORE_RETRY');
+    if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
+    if (job.attention === 'EXTRACTION_SECTION_FAILED') {
+      const saved = marketingLoadJob_(job.id);
+      if (saved) {
+        saved.sections.filter(section => section.failed).forEach(section =>
+          Object.assign(section, {failed:false, attempts:0, nextAt:0}));
+        marketingSaveJob_(saved);
+      }
+    }
+    delete job.attention;
+    job.retries = 0;
+    p.setProperty(MOS_PICKUP.item + job.id, JSON.stringify(job));
+    return mosGetPickupStatus();
+  });
 }
