@@ -54,7 +54,7 @@ test('report pickup shows the waiting count',async({page})=>{
 
 test('navigation keeps filenames private and avoids duplicate polling', async ({page}) => {
   await consolePage(page, true, true, true);
-  await page.getByRole('button', {name: 'Overview'}).click();
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
   await expect(page.getByRole('heading', {name: 'Overview'})).toBeFocused();
   await expect(page.locator('#overview')).not.toContainText('real.pdf');
   await expect(page.locator('#queue-summary')).toContainText('3 waiting');
@@ -84,7 +84,7 @@ test('a late manual batch cannot undo cancellation after navigating away and bac
   page.on('dialog', dialog => dialog.accept());
   await page.locator('#document-start').click();
   await expect(page.locator('#document-pause')).toBeVisible();
-  await page.getByRole('button', {name: 'Overview'}).click();
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
   await page.getByRole('button', {name: 'Open reports'}).click();
   await page.locator('#document-cancel').click();
   await expect(page.locator('#report-state')).toHaveText('Cancelled');
@@ -202,11 +202,24 @@ test('unfinished document suppresses fixture polling even when its panel is open
 test('real audio entry opens a local page without dispatching a fixture job', async ({page}) => {
   await consolePage(page, false);
   await page.getByRole('button', {name: 'Developer tools'}).click();
-  await expect(page.locator('#audio-intake')).toHaveAttribute('href', 'http://127.0.0.1:4318/#from-console');
+  await expect(page.locator('#audio-intake')).toHaveAttribute('href', 'http://127.0.0.1:4318/#from-console?console=http%3A%2F%2F127.0.0.1%3A4319%2F');
   await expect(page.locator('#audio-intake')).toHaveAttribute('target', '_top');
   await expect(page.locator('#audio')).toBeDisabled();
   const calls = await page.evaluate(() =>
     (window as any).testCalls.filter((c:any) => c.method === 'mosQueueTest')
   );
   expect(calls).toHaveLength(0);
+});
+
+test('desktop navigation keeps an unreachable audio helper inside the console', async ({page}) => {
+  await consolePage(page, true);
+  await expect(page.locator('#back-overview')).toBeHidden();
+  await page.route('http://127.0.0.1:4318/ready', route => route.abort());
+  await page.locator('#audio-intake').click();
+  await expect(page.locator('#audio-message')).toContainText('start MOS Audio Intake');
+  await expect(page.locator('#audio-direct')).toBeVisible();
+  await expect(page.locator('#reports')).toBeVisible();
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
+  await expect(page.locator('#audio-help')).toBeHidden();
+  await expect(page.locator('#back-overview')).toBeHidden();
 });

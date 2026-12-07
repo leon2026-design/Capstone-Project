@@ -160,7 +160,23 @@ export async function startAudioIntake(options: {
     if (closing || req.headers.host !== new URL(origin).host) {
       return json(res, 403, { error: "LOCAL_HOST_REQUIRED" });
     }
-    if (req.headers.origin && req.headers.origin !== origin) {
+    // Only expose the static readiness message to the console. Audio, HTML
+    // and session endpoints retain their existing same-origin checks.
+    const caller = req.headers.origin;
+    const consoleProbe = path === "/ready" && caller && (
+      caller === "http://127.0.0.1:4319" || caller === "https://script.google.com" ||
+      /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/.test(caller)
+    );
+    if (consoleProbe && (req.method === "GET" || req.method === "OPTIONS")) {
+      res.setHeader("Access-Control-Allow-Origin", caller);
+      res.setHeader("Vary", "Origin");
+      if (req.method === "OPTIONS") {
+        res.setHeader("Access-Control-Allow-Methods", "GET");
+        res.setHeader("Access-Control-Allow-Private-Network", "true");
+        res.writeHead(204).end();
+        return;
+      }
+    } else if (caller && caller !== origin) {
       return json(res, 403, { error: "SAME_ORIGIN_REQUIRED" });
     }
 

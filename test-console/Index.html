@@ -6,7 +6,7 @@
   <title>Music Operations Suite</title>
   <?!= mosView_('ConsoleStyles') ?>
 </head>
-<body data-initial="<?= initialView ?>">
+<body data-initial="<?= initialView ?>" data-console="<?= consoleUrl ?>">
 <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
   <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z"/></symbol>
   <symbol id="chart" viewBox="0 0 24 24"><path stroke-width="3" d="M5 20V10m7 10V4m7 16v-7"/></symbol>
@@ -64,6 +64,10 @@
   <button id="back-overview" class="link" data-view="overview" hidden>
     <svg aria-hidden="true"><use href="#arrow"/></svg>Back to Overview
   </button>
+  <div class="notice" id="audio-help" role="status" hidden>
+    <p id="audio-message"></p>
+    <a id="audio-direct" target="_top" hidden>Open Mediabase directly</a>
+  </div>
   <section id="overview" hidden>
     <h1 tabindex="-1">Overview</h1>
     <div id="alert" class="panel row" hidden>
@@ -90,7 +94,7 @@
     <details class="help">
       <summary>Audio intake connection help</summary>
       <p><a href="http://127.0.0.1:4318/ready" target="_blank" rel="noopener">Check this computer’s audio service</a>.
-        If it’s unavailable, run MOS Audio Intake from your Windows Startup folder and try again.
+        If it’s unavailable, start MOS Audio Intake on this computer and try again.
         The helper opens in this tab. Production Mediabase submissions are disabled.</p>
     </details>
   </section>
@@ -112,6 +116,9 @@
   });
   function navigate(view) {
     menu(false);
+    audioCheck?.abort();
+    audioCheck = null;
+    el('audio-help').hidden = true;
     el('back-overview').hidden = view === 'overview';
     for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== view;
     for (const button of document.querySelectorAll('nav [data-view]')) {
@@ -127,13 +134,53 @@
   document.querySelectorAll('[data-view]').forEach(button => {
     button.onclick = () => navigate(button.dataset.view);
   });
-  document.querySelectorAll('a[target="_top"]').forEach(link => {
-    link.onclick = event => {
-      if (reports.advancing() && !confirm('Leaving this tab interrupts manual processing. The current request may finish and incur charges. Return to Reports and resume to continue. Leave now?')) {
-        event.preventDefault();
-      }
-    };
-  });
+  // Keep the return URL in the fragment so it never reaches the local server.
+  let audioCheck;
+  const audioDirect = el('audio-direct');
+  const intakeUrl = new URL(el('audio-intake').href);
+  if (document.body.dataset.console) {
+    intakeUrl.hash = 'from-console?' + new URLSearchParams({console: document.body.dataset.console});
+  }
+  audioDirect.href = intakeUrl.href;
+  audioDirect.onclick = event => {
+    if (reports.advancing() && !confirm('Leaving this tab interrupts manual processing. The current request may finish and incur charges. Return to Reports and resume to continue. Leave now?')) {
+      event.preventDefault();
+      el('audio-help').hidden = true;
+    }
+  };
+  async function checkAudio(event) {
+    event.preventDefault();
+    menu(false);
+    audioCheck?.abort();
+    const check = new AbortController();
+    audioCheck = check;
+    const timer = setTimeout(() => check.abort(), 3000);
+    el('audio-help').hidden = false;
+    audioDirect.hidden = true;
+    el('audio-message').textContent = 'Checking this computer for Mediabase…';
+    try {
+      const result = await fetch(new URL('/ready', intakeUrl), {
+        signal: check.signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
+      });
+      if (!result.ok || !(await result.text()).startsWith('MOS Audio Intake is ready.')) throw Error();
+      if (audioCheck !== check || check.signal.aborted) return;
+      // Apps Script can require a second user gesture to navigate the top frame.
+      el('audio-message').textContent = 'Mediabase is ready on this computer.';
+      audioDirect.hidden = false;
+      audioDirect.click();
+    } catch {
+      if (audioCheck !== check) return;
+      el('audio-message').textContent = 'The browser couldn’t verify the local connection. If MOS Audio Intake is running, open Mediabase directly. Otherwise, start MOS Audio Intake on this computer and try again.';
+      audioDirect.hidden = false;
+    } finally {
+      clearTimeout(timer);
+      if (audioCheck === check) audioCheck = null;
+    }
+  }
+  for (const link of document.querySelectorAll('a[href$="#from-console"]')) {
+    link.href = intakeUrl.href;
+    link.onclick = checkAudio;
+  }
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
     reports.refresh();

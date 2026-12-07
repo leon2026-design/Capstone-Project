@@ -72,8 +72,11 @@ test("Back to Overview preserves the console return path and warns before discar
   await page.goto(overview);
   await page.getByRole("link", { name: "Mediabase" }).click();
   const back = page.getByRole("button", { name: "Back to Overview" });
-  await expect(back.locator("svg")).toBeVisible();
+  await expect(page.locator("#back-to-console")).toBeHidden();
+  await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+  await expect(page.locator("#main-content")).toBeFocused();
   await page.setViewportSize({ width: 375, height: 760 });
+  await expect(back.locator("svg")).toBeVisible();
   await page.getByRole("link", { name: "Skip to content" }).press("Enter");
   await expect(back).toBeFocused();
   await expect(page).toHaveURL(app.origin + "/#from-console");
@@ -91,7 +94,7 @@ test("Back to Overview preserves the console return path and warns before discar
 
 test("direct intake visits stay on the page and explain how to return", async ({ page }) => {
   await page.goto(app.origin);
-  await page.getByRole("button", { name: "Back to Overview" }).click();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(page.locator("#navigation-status")).toContainText("open Mediabase from the MOS console");
   await expect(page).toHaveURL(app.origin + "/");
 });
@@ -521,4 +524,40 @@ test("stop finishes the current file and prevents another file starting", async 
     "Stopped: 1 of 2"
   );
   expect(requests).toBe(1);
+});
+
+test("only the readiness message accepts a console origin", async () => {
+  const origin = "https://example-script.googleusercontent.com";
+  const headers = { Origin: origin };
+  const ok = await fetch(app.origin + "/ready", { headers });
+  expect(ok.headers.get("access-control-allow-origin")).toBe(origin);
+  expect(await ok.text()).not.toContain(token);
+  expect((await fetch(app.origin, { headers })).status).toBe(403);
+  expect((await fetch(app.origin + "/ready", { headers: { Origin: origin + ".example.org" } })).status).toBe(403);
+  expect((await fetch(app.origin + "/ready", { headers, method: "POST" })).status).toBe(403);
+});
+
+test("Mediabase mobile menu returns to the correct Apps Script deployment", async ({ page }) => {
+  const url = "https://script.google.com/macros/s/demo_123/dev";
+  await page.route(url + "**", route => route.fulfill({ body: "Console" }));
+  await page.setViewportSize({ width: 375, height: 760 });
+  await page.goto(app.origin + "/#from-console?console=" + encodeURIComponent(url));
+  const menu = page.getByRole("button", { name: "Menu" });
+  await menu.click();
+  await expect(page.locator("#navigation button")).toHaveCount(5);
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeFocused();
+  await menu.click();
+  await page.locator('[data-console-view="reports"]').click();
+  await expect(page).toHaveURL(url + "?workflow=reports");
+});
+
+test("return links reject foreign sites and untrusted query parameters", async ({ page }) => {
+  for (const target of ["https://script.google.com.bad.example/macros/s/demo/dev",
+    "https://script.google.com/macros/s/demo/dev?redirect=elsewhere"]) {
+    await page.goto(app.origin + "/#from-console?console=" + encodeURIComponent(target));
+    await expect(page.locator('[data-console-view="reports"]')).toBeHidden();
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    await expect(page.locator("#navigation-status")).toContainText("open Mediabase");
+  }
 });

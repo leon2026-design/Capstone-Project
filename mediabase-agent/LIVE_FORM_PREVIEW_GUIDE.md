@@ -11,7 +11,7 @@ npx playwright install chromium
 ```
 
 The installer starts audio intake now and creates a per-user Startup shortcut.
-Open **Mediabase → Open real audio intake** in MOS on that computer. The worker
+Select **Mediabase** in the MOS sidebar on that computer. The worker
 listens at `http://127.0.0.1:4318/`, and its log is in
 `%LOCALAPPDATA%\MOS\audio-intake.log`. Run the installer again after moving the
 checkout. To disable automatic startup, remove **MOS Audio Intake** from

@@ -12,7 +12,8 @@ function renderConsole(view = 'overview') {
   const initial = ['reports', 'mlc', 'developer'].includes(view) ? view : 'overview';
   return read('Index.html')
     .replace(/<\?!= mosView_\('(\w+)'\) \?>/g, (_, name) => read(name + '.html'))
-    .replace('<?= initialView ?>', initial);
+    .replace('<?= initialView ?>', initial)
+    .replace('<?= consoleUrl ?>', 'http://127.0.0.1:4319/');
 }
 module.exports = {renderConsole};
 

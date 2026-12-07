@@ -144,12 +144,14 @@ test('offline exception is generic and secret-free', () => {
 test('HTML service serves static setup and browser renders with textContent', () => {
   const t = fixture();
   let template;
+  t.c.ScriptApp = {getService: () => ({getUrl: () => 'https://script.google.com/macros/s/test/dev'})};
   t.c.HtmlService = {createTemplateFromFile: name => {
     assert.equal(name, 'Index');
     template = {evaluate: () => ({setTitle: title => ({addMetaTag: () => ({title})})})};
     return template;
   }};
   assert.ok(t.c.doGet().title.includes('DEV'));
+  assert.equal(template.consoleUrl, 'https://script.google.com/macros/s/test/dev');
   assert.equal(template.initialView, 'overview');
   assert.ok(t.c.doGet({parameter:{workflow:'mlc'}}).title.includes('MLC Works'));
   assert.equal(template.initialView, 'mlc');

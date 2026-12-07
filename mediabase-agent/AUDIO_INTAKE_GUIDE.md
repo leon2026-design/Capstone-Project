@@ -18,16 +18,27 @@ Stop after current file prevents starting the next file. The current
 operation finishes. Download reports before closing the page or selecting
 another folder. Ctrl+C stops the service after current processing and cleanup.
 
-## Existing console connection
+## Open Mediabase from MOS
 
-The Audio / Mediabase card gains an Open real audio intake link.
-It opens a separate local page; it does not use the Google fixture worker.
-The local service must be running on the browser's computer.
+Start the helper once per computer session. On Windows the existing
+[sign-in installer](LIVE_FORM_PREVIEW_GUIDE.md) can do this automatically.
+For manual startup on Mac or Windows, leave the terminal running.
+Reports, MLC Works and the other console views work without this helper.
 
-The deployed Google console only gains this link after the DEV owner
-reviews and deploys the HTML update. No deployment or Google-resource
-configuration is included in this change. Opening the local URL directly
-also works.
+Open **Mediabase** in the console sidebar or **Choose audio** on Overview.
+The console checks the local service once per click. If the browser blocks
+the check, verify the [local service](http://127.0.0.1:4318/ready) and use
+**Open Mediabase directly**. A 404 on that check can mean an older helper
+is running. Finish any inspection and save results before restarting it.
+
+Both the console and the helper must be updated for the full sidebar.
+The console passes its return address in a URL fragment. Audio and filenames
+stay local. Opening the helper without a console address still allows intake,
+but cannot provide links to individual console views.
+
+For a local demo, run `node scripts/preview-mos-console.cjs` from the repository
+root in a second terminal and visit [Overview](http://127.0.0.1:4319/).
+The preview simulates Apps Script responses. The helper processes real local files.
 
 ## Results
 
