@@ -41,6 +41,11 @@ function selection(bytes: Buffer, relativePath = "folder/nested/song.mp3") {
   return { relativePath, size: bytes.length, sha256: hash(bytes) };
 }
 
+test("audio service check opens in its own browser tab", async ({page}) => {
+  await page.goto(app.origin + "/ready");
+  await expect(page.locator("body")).toContainText("MOS Audio Intake is ready.");
+});
+
 function headers(value: ReturnType<typeof selection>) {
   return {
     Origin: app.origin,
@@ -57,6 +62,39 @@ async function send(bytes: Buffer, relativePath?: string) {
     body: new Uint8Array(bytes).buffer
   });
 }
+
+test("Back to Overview preserves the console return path and warns before discarding files", async ({ page }) => {
+  const overview = "http://127.0.0.1:4319/";
+  await page.route(overview, route => route.fulfill({
+    contentType: "text/html",
+    body: `<a href="${app.origin}/#from-console">Mediabase</a>`
+  }));
+  await page.goto(overview);
+  await page.getByRole("link", { name: "Mediabase" }).click();
+  const back = page.getByRole("button", { name: "Back to Overview" });
+  await expect(back.locator("svg")).toBeVisible();
+  await page.setViewportSize({ width: 375, height: 760 });
+  await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+  await expect(back).toBeFocused();
+  await expect(page).toHaveURL(app.origin + "/#from-console");
+  await page.locator("#files").setInputFiles({
+    name: "song.mp3", mimeType: "audio/mpeg", buffer: buildMp3(tags)
+  });
+  await expect(page.locator("#inspect")).toBeEnabled();
+  page.once("dialog", dialog => dialog.dismiss());
+  await back.click();
+  await expect(page.locator("#inspect")).toBeEnabled();
+  page.once("dialog", dialog => dialog.accept());
+  await back.click();
+  await expect(page).toHaveURL(overview);
+});
+
+test("direct intake visits stay on the page and explain how to return", async ({ page }) => {
+  await page.goto(app.origin);
+  await page.getByRole("button", { name: "Back to Overview" }).click();
+  await expect(page.locator("#navigation-status")).toContainText("open Mediabase from the MOS console");
+  await expect(page).toHaveURL(app.origin + "/");
+});
 
 test("MP3 and WAV copies retain tags and payloads and leave no uploaded audio", async () => {
   for (const [extension, bytes] of [

@@ -121,6 +121,20 @@ body { max-width: none; margin: 0; padding: 0; }
   max-width: 1670px;
   min-width: 0;
 }
+#back-to-console {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin-bottom: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--mos-primary);
+  font-weight: 600;
+}
+#back-to-console:hover { text-decoration: underline; text-underline-offset: 4px; }
+#navigation-status:empty { margin: 0; }
 header {
   border-bottom: 1px solid var(--mos-border);
   padding-bottom: 20px;

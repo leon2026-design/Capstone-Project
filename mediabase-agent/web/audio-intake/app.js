@@ -381,6 +381,12 @@ $('csv').addEventListener('click', () => {
 
 
 
+// Keep the console return marker and history entry intact when skipping the sidebar.
+document.querySelector('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  $('back-to-console').focus();
+});
+
 // Return through the same browser tab used by the console link.
 $('back-to-console').addEventListener('click', () => {
   const status = $('navigation-status');
@@ -393,7 +399,7 @@ $('back-to-console').addEventListener('click', () => {
 
   if (location.hash !== '#from-console' || history.length < 2) {
     status.textContent =
-      'Open this page using Open real audio intake in the console first, so Back can return to that page.';
+      'To use this arrow, open Mediabase from the MOS console in the same tab.';
     return;
   }
 
