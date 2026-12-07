@@ -150,9 +150,11 @@ test('MLC demo creates the linked example and downloads only when an approved ba
           return;
         }
         done?.({configured:connected, sheetUrl:'https://docs.google.com/spreadsheets/d/test',
-          works: [{title:'Fictional Example', lookup:ready?'NEW_CONFIRMED':'AMBIGUOUS',
+          works: [{title:'Fictional Example', writerNames:['Avery Example'], lookup:ready?'NEW_CONFIRMED':'AMBIGUOUS',
             recordingCount:2, controlledShare:25, issues:ready?[]:['Resolve the lookup.'],
-            exportRows:ready?[[], []]:[]}]});
+            exportRows:ready?[[], []]:[]},
+          {title:'Fictional Existing Work', writerNames:['Morgan Fixture'], lookup:'EXISTING', songCode:'TESTCODE',
+            recordingCount:1, issues:['Review the existing claim.'], exportRows:[]}]});
       });
     }});
     (window as any).google = {script:{run:client()}};
@@ -160,7 +162,15 @@ test('MLC demo creates the linked example and downloads only when an approved ba
   await openView(page, 'mlc');
   await page.getByRole('button',{name:'Create example Sheet'}).click();
   await expect(page.getByRole('link',{name:'Open example Sheet'})).toHaveAttribute('href', /spreadsheets\/d\/test/);
-  await expect(page.locator('#count')).toContainText('1 of 1 works ready');
+  await expect(page.locator('#count')).toContainText('1 of 2 works ready');
+  await page.getByRole('button',{name:'Review existing works'}).click();
+  await page.getByRole('searchbox',{name:'Filter by title or writer'}).fill('Morgan');
+  await expect(page.getByText('Fictional Existing Work')).toBeVisible();
+  await expect(page.getByText('TESTCODE')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Download test workbook'})).toBeHidden();
+  await page.getByRole('button',{name:'Prepare new registrations'}).click();
+  await page.getByRole('searchbox',{name:'Filter by title or writer'}).fill('Avery');
+  await expect(page.getByText('Fictional Example')).toBeVisible();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button',{name:'Download test workbook'}).click();
   expect((await downloadPromise).suggestedFilename()).toBe('MLC-DEV-DO-NOT-UPLOAD.xlsx');

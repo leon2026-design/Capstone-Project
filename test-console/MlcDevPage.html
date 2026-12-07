@@ -5,6 +5,18 @@
   </header>
   <p class="notice"><strong>Fictional data for inspection only.</strong> Do not upload the test workbook to The MLC.</p>
   <div class="panel">
+    <div class="actions" role="group" aria-label="MLC workflow">
+      <button id="new-work-mode" aria-pressed="true" class="primary">Prepare new registrations</button>
+      <button id="existing-work-mode" aria-pressed="false">Review existing works</button>
+    </div>
+    <p id="mlc-workflow-help"></p>
+    <div class="actions">
+      <a href="https://www.bmi.com/about/songview" target="_blank" rel="noopener noreferrer">Open BMI Songview</a>
+      <a id="mlc-claim-guide" href="https://help.themlc.com/en/support/what-is-the-claiming-tool" target="_blank" rel="noopener noreferrer" hidden>Open MLC Claiming Tool guide</a>
+    </div>
+    <p class="help">Search for “Coming For My Job” in BMI to follow Brad’s lookup example. Use the writer and publisher names to verify the IPIs. Confirm the collection share you control before entering it in the Sheet.</p>
+  </div>
+  <div class="panel">
     <div class="row">
       <h2>Example Sheet</h2>
       <div class="actions">
@@ -14,6 +26,8 @@
       </div>
     </div>
     <p id="sheet-status" role="status"></p>
+    <label id="mlc-filter" hidden>Filter by title or writer <input id="mlc-search" type="search" autocomplete="off"></label>
+    <p id="mlc-match-count" role="status"></p>
     <div id="work-list" class="tablewrap" hidden>
       <table id="review">
         <thead><tr><th>Work</th><th>Lookup</th><th>Required action</th><th>Recordings</th></tr></thead>
@@ -38,32 +52,67 @@
 <script>
 const mlc = (() => {
   const labels = {NEW_CONFIRMED: 'New confirmed', EXISTING: 'Existing', AMBIGUOUS: 'Ambiguous', LOOKUP_ERROR: 'Search unavailable'};
-  let pending = false, exportCount = 0;
+  let pending = false, exportCount = 0, currentData, existing = false;
+  const normalize = value => value.normalize('NFKC').trim().toLowerCase();
+
+  function workflow() {
+    for (const [id, active] of [['new-work-mode', !existing], ['existing-work-mode', existing]]) {
+      el(id).setAttribute('aria-pressed', String(active));
+      el(id).classList.toggle('primary', active);
+    }
+    el('mlc-claim-guide').hidden = !existing;
+    el('mlc-workflow-help').textContent = existing
+      ? 'Search The MLC by title or writer. Compare the listed writers, then enter the MLC Song Code and lookup decision in the Sheet.'
+      : 'Search The MLC by title or writer before marking a work New confirmed. Save the verified credits in the Sheet and refresh to check export eligibility.';
+    if (currentData) render(currentData);
+    else el('export').hidden = true;
+  }
 
   function render(data) {
+    currentData = data;
     el('create').hidden = data.configured;
-    el('export').hidden = el('work-list').hidden = !data.configured;
+    el('work-list').hidden = el('mlc-filter').hidden = !data.configured;
+    el('export').hidden = !data.configured || existing;
     sheetLink(el('sheet'), data.sheetUrl);
     el('work-rows').replaceChildren();
     exportCount = 0;
     if (!data.configured) {
       el('sheet-status').textContent = 'Create a fictional example Sheet to review works.';
+      el('mlc-match-count').textContent = '';
       return;
     }
     el('sheet-status').textContent = '';
     let ready = 0;
+    let shown = 0;
+    const query = normalize(el('mlc-search').value);
     for (const work of data.works) {
+      const eligible = work.exportRows.length > 0;
+      if (eligible) ready++;
+      exportCount += work.exportRows.length;
+      const writers = work.writerNames || [];
+      if (existing ? work.lookup === 'NEW_CONFIRMED' : work.lookup === 'EXISTING') continue;
+      const matches = [work.title, ...writers].some(value => normalize(value).includes(query));
+      if (!matches) continue;
+      shown++;
       const row = el('work-rows').insertRow();
       const title = row.insertCell();
       title.textContent = work.title;
       if (work.id) append(title, 'small', work.id);
+      if (writers.length) append(title, 'small', 'Writers: ' + writers.join(', '));
       const lookup = row.insertCell();
-      const eligible = work.exportRows.length > 0;
       const tone = eligible ? 'good' : work.lookup === 'EXISTING' ? '' : 'warning';
       append(lookup, 'span', labels[work.lookup] || 'Not checked', 'tag ' + tone);
       if (work.songCode) append(lookup, 'small', work.songCode);
       const action = row.insertCell();
       action.textContent = eligible ? 'Ready for export · ' + work.controlledShare + '% controlled' : work.issues[0];
+      if (work.publishers?.length) {
+        const credits = append(action, 'details', '', 'help');
+        append(credits, 'summary', 'Publisher details from the Sheet');
+        for (const publisher of work.publishers) {
+          append(credits, 'p', [publisher.name, publisher.ipi && 'IPI ' + publisher.ipi,
+            publisher.share && publisher.share + '% controlled'].filter(Boolean).join(' · '));
+        }
+      }
       if (work.issues.length > 1) {
         const more = append(action, 'details', '', 'help');
         append(more, 'summary', (work.issues.length - 1) + ' more');
@@ -73,15 +122,16 @@ const mlc = (() => {
       const recordings = row.insertCell();
       recordings.dataset.label = 'Recordings';
       recordings.textContent = work.recordingCount;
-      if (eligible) ready++;
-      exportCount += work.exportRows.length;
     }
+    el('mlc-match-count').textContent = shown === 1 ? '1 work shown.' : shown ? shown + ' works shown.' : 'No matching works.';
     el('count').textContent = ready + ' of ' + data.works.length + ' works ready · ' + exportCount + ' workbook rows.' +
+      (query ? ' The workbook includes the full approved batch.' : '') +
       (exportCount > 300 ? ' Reduce the batch to 300 rows.' : '');
+    el('download').disabled = pending || existing || exportCount < 1 || exportCount > 300;
   }
 
   async function request(action) {
-    if (pending || (action === 'download' && el('download').disabled)) return;
+    if (pending || (action === 'download' && (existing || el('download').disabled))) return;
     pending = true;
     const labels = {create: 'Creating…', 'refresh-sheet': 'Refreshing…', download: 'Preparing workbook…'};
     const restore = loading(el(action), labels[action]);
@@ -103,16 +153,21 @@ const mlc = (() => {
       }
     } catch (error) {
       exportCount = 0;
+      currentData = null;
       el('sheet-status').classList.add('error');
       el('sheet-status').textContent = (error.message || 'Sheet unavailable.') + ' Check the Sheet and refresh before downloading.';
     } finally {
       pending = false;
       restore();
       el('create').disabled = el('refresh-sheet').disabled = false;
-      el('download').disabled = exportCount < 1 || exportCount > 300;
+      el('download').disabled = existing || exportCount < 1 || exportCount > 300;
     }
   }
   for (const id of ['create', 'refresh-sheet', 'download']) el(id).onclick = () => request(id);
+  el('new-work-mode').onclick = () => { existing = false; workflow(); };
+  el('existing-work-mode').onclick = () => { existing = true; workflow(); };
+  el('mlc-search').addEventListener('input', () => { if (currentData) render(currentData); });
+  workflow();
   return {read: () => request('refresh-sheet')};
 })();
 </script>

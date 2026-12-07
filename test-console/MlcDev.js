@@ -141,7 +141,8 @@ function mosMlcReviewWorks_(rows) {
         share ? Number(share) : '', i ? '' : track, i ? '' : artist, i ? '' : isrc, i ? '' : label];
     });
     return {id, title, lookup, songCode, recordingCount: recordings.length, controlledShare: shareHundredths / 100,
-      issues, exportRows};
+      writerNames: writers.map(([,last, first]) => [first, last].filter(Boolean).join(' ')).filter(Boolean),
+      publishers: claims.map((row) => ({name: row[5], ipi: row[6], share: row[7]})), issues, exportRows};
   });
 }
 
