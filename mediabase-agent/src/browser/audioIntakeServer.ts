@@ -164,6 +164,11 @@ export async function startAudioIntake(options: {
       return json(res, 403, { error: "SAME_ORIGIN_REQUIRED" });
     }
 
+    if (req.method === "GET" && path === "/ready") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      res.end("MOS Audio Intake is ready. Return to the console and open real audio intake.");
+      return;
+    }
     if (req.method === "GET" && ["/", "/app.js", "/style.css", "/review.js", "/form-fields.js", "/form-flow.js", "/form-preview", "/form-preview.css"].includes(path ?? "")) {
       if (req.headers["sec-fetch-site"] === "cross-site" &&
           req.headers["sec-fetch-mode"] !== "navigate") {
@@ -226,10 +231,11 @@ export async function startAudioIntake(options: {
           if (closing || !saved.verified || saved.expires <= Date.now()) {
             return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
           }
-          const result = await livePreview.open(structuredClone(saved.plan), audio);
+          const original = req.headers["x-mediabase-layout"] === "original";
+          const result = await livePreview.open(structuredClone(saved.plan), audio, original);
           if (result.status !== "LIVE_AUDIO_PREVIEW_VERIFIED") throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
           opened = true;
-          return json(res, 200, result);
+          return json(res, 200, original ? { ...result, layout: "original" } : result);
         }
         let size = 0;
         const chunks: Buffer[] = [];

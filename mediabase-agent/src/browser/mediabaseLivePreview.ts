@@ -25,12 +25,12 @@ export type LivePreviewResult = {
   { status: "LIVE_AUDIO_PREVIEW_VERIFIED"; audioFilesAttached: 1; audioHashVerified: true });
 export type LivePreviewAudio = { path: string; recordingYear: string | null; remove(): Promise<void> };
 export interface LiveFormPreview {
-  open(plan: ExpectedFormState, audio?: LivePreviewAudio): Promise<LivePreviewResult>;
+  open(plan: ExpectedFormState, audio?: LivePreviewAudio, nativeLayout?: boolean): Promise<LivePreviewResult>;
   close(): Promise<void>;
 }
 
 /** Only server-held reviewed fields reach the DOM; never an audio file or path. */
-export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState): Promise<LivePreviewResult> {
+export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState, nativeLayout = false): Promise<LivePreviewResult> {
   if (Object.keys(plan.text).length !== Object.keys(TEXT).length ||
       Object.keys(plan.radios).length !== Object.keys(RADIOS).length) throw Error("LIVE_PLAN_INVALID");
   const text: Record<string, string> = {}, radios: Record<string, string> = {};
@@ -50,7 +50,7 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState): 
     }
   }
   // Also exercised against synthetic DOM fixtures, never live test data.
-  const failure = await page.evaluate(({ text, radios }) => {
+  const failure = await page.evaluate(({ text, radios, nativeLayout }) => {
     const form = document.getElementById("app-frm-new-music-notification");
     if (!(form instanceof HTMLFormElement)) return "LIVE_FORM_CHANGED";
     const elements = Array.from(form.elements);
@@ -117,6 +117,12 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState): 
       }
     }
     for (const anchor of document.querySelectorAll("a")) anchor.removeAttribute("href");
+    if (nativeLayout) {
+      const notice = document.createElement("p");
+      notice.id = "live-preview-notice";
+      form.prepend(notice);
+      return null;
+    }
     // Format the actual live form locally; retain its controls and reviewed values.
     for (const label of form.querySelectorAll(".editor-label")) {
       if (label.nextElementSibling?.classList.contains("editor-field")) {
@@ -193,7 +199,7 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState): 
     `;
     document.head.append(style);
     return null;
-  }, { text, radios });
+  }, { text, radios, nativeLayout });
   if (failure) throw Error(failure);
   return { status: "LIVE_TEXT_PREVIEW_VERIFIED", textFieldsChecked: Object.keys(text).length,
     radioGroupsChecked: Object.keys(radios).length, audioFilesAttached: 0, readyForSubmission: false };
@@ -239,7 +245,7 @@ export function createLiveFormPreview(
   }
   return {
     close,
-    async open(plan, audio) {
+    async open(plan, audio, nativeLayout) {
       if (opening) throw Error("LIVE_PREVIEW_BUSY");
       opening = true;
       try {
@@ -262,7 +268,7 @@ export function createLiveFormPreview(
           );
           if (!plan.upload || !validUploadForm) throw Error("LIVE_FORM_CHANGED");
         }
-        const result = await fillLiveTextPreview(page, plan);
+        const result = await fillLiveTextPreview(page, plan, nativeLayout);
         if (audio) {
           await attachLiveAudio(page, plan.upload!, audio);
           const current = browser;

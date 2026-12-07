@@ -165,32 +165,21 @@ function findContactMatch(contacts, candidate) {
   const reasons = new Map();
 
   for (const person of contacts) {
-    const result = contactMatchClassify(person, candidate);
+    const verifiedSocial = (person.verifiedSocialProfiles || [])
+      .map(profile => profile.profileUrl)
+      .join("\n");
+    const result = contactMatchClassify(verifiedSocial ? {
+      ...person,
+      "Social Accounts": joinUniqueLines([person["Social Accounts"], verifiedSocial])
+    } : person, candidate);
 
-    // New rule: exact name + city + country, without conflicts.
-    if (
-      contactImportNameLocationMatch(person, candidate) &&
-      !(result.conflictingFields || []).length
-    ) {
-      exactMatches.push(person);
-      reasons.set(person, "EXACT_NAME_CITY_COUNTRY");
-      continue;
-    }
-
-    // Preserve the existing email and verified-social matching.
     if (result.status === "EXACT_MATCH") {
       const emailMatch = result.matchingFields.includes("Email");
 
-      const sharedOfficeEmail =
-        emailMatch &&
-        contactMatchHasSharedOfficeEmail(
-          person.Email,
-          candidate.Email
-        );
-
-      const verifiedSocial = (person.verifiedSocialProfiles || [])
-        .map(profile => profile.profileUrl)
-        .join("\n");
+      const incomingEmails = new Set(contactMatchSplitValues(candidate.Email));
+      const sharedEmail = contactMatchSplitValues(person.Email).find(email =>
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && incomingEmails.has(email) &&
+        !contactMatchHasSharedOfficeEmail(email, email));
 
       const safeSocial =
         contactMatchHasSharedSocial(
@@ -199,8 +188,9 @@ function findContactMatch(contacts, candidate) {
         ) &&
         !(person.Email && candidate.Email && !emailMatch);
 
-      if ((emailMatch && !sharedOfficeEmail) || safeSocial) {
+      if (sharedEmail || safeSocial) {
         exactMatches.push(person);
+        reasons.set(person, sharedEmail ? "EXACT_PERSONAL_EMAIL" : "VERIFIED_SOCIAL_PROFILE");
       } else {
         possibleMatches.push(person);
       }
@@ -220,7 +210,7 @@ function findContactMatch(contacts, candidate) {
           candidate["Station / Venue / Organization"]
         );
 
-      if (sameName || sameUnnamedStation) {
+      if (sameName || sameUnnamedStation || contactImportNameLocationMatch(person, candidate)) {
         possibleMatches.push(person);
       }
     } else {
@@ -234,9 +224,7 @@ function findContactMatch(contacts, candidate) {
   if (exactMatches.length === 1 && possibleMatches.length === 0) {
     return {
       person: exactMatches[0],
-      reason:
-        reasons.get(exactMatches[0]) ||
-        "EXISTING_IDENTITY_RULES"
+      reason: reasons.get(exactMatches[0])
     };
   }
 
@@ -299,6 +287,7 @@ function importReportContactsUnlocked_(reportTabIds) {
     const campaignHistory = createCampaignHistoryStore(master);
     const grid = master.getDataRange().getDisplayValues();
     const col = indexRequiredHeaders(grid[0], MASTER_CONTACT_HEADERS, "Master_Contacts");
+    const verifiedByContact = djSocialProfilesByContact_(db);
     const contacts = [], ids = new Set();
     grid.slice(1).forEach((r,i) => {
       if (!r.some(trimCellText)) return;
@@ -306,7 +295,7 @@ function importReportContactsUnlocked_(reportTabIds) {
       MASTER_CONTACT_HEADERS.forEach(h => person[h] = trimCellText(r[col[h]]));
       const id = person["Contact ID"];
       if (!id || ids.has(id)) throw Error("Missing or duplicate Contact ID at master row " + (i+2));
-      person.verifiedSocialProfiles = djSocialProfileGetVerified(db, id);
+      person.verifiedSocialProfiles = verifiedByContact.get(id) || [];
       contacts.push(person); ids.add(id);
     });
 
@@ -341,6 +330,7 @@ function importReportContactsUnlocked_(reportTabIds) {
     }
     logReady = true;
     let nextRow = master.getLastRow()+1;
+    let masterCapacity = master.getMaxRows();
     for (const tab of inputs) {
       const tabUrl = src.getUrl().split("#")[0] + "#gid=" + tab.getSheetId();
       const data = tab.getDataRange().getDisplayValues();
@@ -426,7 +416,10 @@ function importReportContactsUnlocked_(reportTabIds) {
           if (!existing) {
             const out=grid[0].map(()=> "");
             MASTER_CONTACT_HEADERS.forEach(h=>out[col[h]]=asLiteralCellValue(person[h] || ""));
-            ensureSheetRowCapacity(master,person.sheetRow);
+            // Reserve a small block to avoid a separate Sheets resize for each contact.
+            if (person.sheetRow > masterCapacity) {
+              masterCapacity = ensureSheetRowCapacity(master, person.sheetRow, 100);
+            }
             master.getRange(person.sheetRow,1,1,out.length).setValues([out]);
           } else {
             // Write one complete row so a failed field write cannot leave a mixed profile.
@@ -459,14 +452,44 @@ function importReportContactsUnlocked_(reportTabIds) {
   } catch (e) {
     if (logReady) {
       events.push([new Date(),runId,"","","","","Error","",String(e.message)]);
-      flushLog();
+      // A full or inaccessible log cannot hide the original write failure.
+      try { flushLog(); } catch (logError) { console.error(String(logError.message)); }
     }
     throw e;
   } finally { SpreadsheetApp.flush(); }
 }
-function ensureSheetRowCapacity(sheet,rows) {
-  const max = sheet.getMaxRows();
-  if (rows>max) sheet.insertRowsAfter(max,rows-max);
+function ensureSheetRowCapacity(sheet, rows, reserve = 0) {
+  return ensureSheetCapacity_(sheet, "rows", rows, reserve);
+}
+
+function ensureSheetColumnCapacity(sheet, columns) {
+  ensureSheetCapacity_(sheet, "columns", columns, 0);
+}
+
+function ensureSheetCapacity_(sheet, dimension, required, reserve) {
+  const getCapacity = () => dimension === "rows" ? sheet.getMaxRows() : sheet.getMaxColumns();
+  const insert = (at, count) => dimension === "rows"
+    ? sheet.insertRowsAfter(at, count) : sheet.insertColumnsAfter(at, count);
+  const original = getCapacity();
+  if (required <= original) return original;
+  const target = Math.max(required, original + reserve);
+  let cause;
+  try { insert(original, target - original); } catch (error) { cause = error; }
+  let actual = getCapacity();
+  // Extra headroom can hit the workbook's limit even when the requested row fits.
+  if (cause && target > required && actual === original) {
+    try { insert(original, required - original); } catch (error) { cause = error; }
+    actual = getCapacity();
+  }
+  if (actual < required) {
+    const name = typeof sheet.getName === "function" ? sheet.getName() : "sheet";
+    const error = new Error('Could not grow "' + name + '" to ' + required +
+      " " + dimension + " (available: " + actual + ").");
+    error.code = "SHEET_CAPACITY_FAILED";
+    error.cause = cause;
+    throw error;
+  }
+  return actual;
 }
 
 // MA-04: these columns are appended to Master_Contacts, not a new tab.
@@ -615,8 +638,7 @@ for (const header of CAMPAIGN_HISTORY_HEADERS) {
 }
 const missing = CAMPAIGN_HISTORY_HEADERS.filter(header => !headers.includes(header));
 if (missing.length) {
-  if (headers.length + missing.length > master.getMaxColumns())
-    master.insertColumnsAfter(master.getMaxColumns(), headers.length + missing.length - master.getMaxColumns());
+  ensureSheetColumnCapacity(master, headers.length + missing.length);
   master.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]).setFontWeight("bold");
   headers = headers.concat(missing);
 }

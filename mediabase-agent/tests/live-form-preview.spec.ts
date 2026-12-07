@@ -41,6 +41,14 @@ test('live-name mapping fills and verifies text and explicit declarations, with 
   expect(await page.locator('input:not(:disabled)').count()).toBe(0);
 });
 
+test('original layout retains the surrounding page and reviewed date with submission disabled', async ({ page }) => {
+  await page.setContent('<header>Mediabase</header>' + markup());
+  await fillLiveTextPreview(page, plan(), true);
+  await expect(page.locator('header')).toHaveText('Mediabase');
+  await expect(page.locator('[name=OfficialReleaseDate]')).toHaveValue(record.officialReleaseDate);
+  await expect(page.getByRole('button', { name: 'Submit' })).toBeDisabled();
+});
+
 for (const issue of ['missing', 'length', 'radio', 'extra', 'file']) {
   test(`contract failure ${issue} stops before filling`, async ({ page }) => {
     await page.setContent(markup());
@@ -265,7 +273,7 @@ test('UI attaches verified audio only after confirmation and hides live preview 
     const form = page.locator('#audio-review');
     await expect(page.locator('#live-preview-options')).toBeHidden();
     for (const key of ['submitterName', 'email', 'officialReleaseDate']) {
-      await form.locator(`[name=${key}]`).fill(record[key as keyof typeof record] as string);
+      await form.locator(`[name=${key}]`).fill(key === 'officialReleaseDate' ? '2026-12-04' : record[key as keyof typeof record] as string);
     }
     await form.locator('[name=reviewerName]').fill('Fictional reviewer');
     for (const key of ['generativeAiAudioDeclaration', 'independentLabelDeclaration',

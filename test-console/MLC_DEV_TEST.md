@@ -1,0 +1,28 @@
+# MOS DEV MLC Works
+
+Open **MLC Works → Open MLC bulk registration test** on the existing MOS DEV
+console. The same view is available at the console URL with `?workflow=mlc`.
+The test never signs in to the MLC Member Hub or submits a work.
+
+1. Choose **Create example Sheet** on the first visit. MOS creates one private
+   fictional workbook under the DEV deployment account and remembers its ID.
+   Repeated visits read the same workbook. Its Drive permissions control who can
+   open or edit the Sheet. The console displays its fictional test rows.
+2. Verify that **Fictional Night Signal** is ready. The existing work stays in
+   claim review, the ambiguous match stays on hold, and the missing-share work
+   stays out of export.
+3. Choose **Download test workbook**. In the downloaded XLSX, only Fictional
+   Night Signal is present, on two writer rows. The first row carries the
+   primary recording and the 25% fictional collection share. The second writer
+   is a continuation row. The extended mix remains linked in the Sheet.
+4. If you have edit access, change the first work's Lookup decision in the Sheet
+   from `NEW_CONFIRMED` to `AMBIGUOUS`. Click **Refresh from Sheet** and verify
+   that the work is held and the download is disabled. Restore the original
+   value when finished.
+
+The workbook is a DEV example, marked **DO NOT UPLOAD**. The exporter uses the
+21-column layout already found in `BMI_MLC_EXPORT`, preserves identifiers as
+text, and blocks a batch over 300 data rows. Portal upload compatibility requires
+Brad's blank current Member Hub template and separate verification. The lookup
+decisions in this test are fixtures or manual Sheet entries. The **Public MLC
+Work Search** link allows a separate read-only lookup.

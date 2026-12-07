@@ -132,7 +132,7 @@ function mosBridgeDocumentActive_() {
   try {
     if (PropertiesService.getScriptProperties().getProperty('MOS_DOCUMENT_SWITCH')) return true;
     const s = JSON.parse(PropertiesService.getScriptProperties().getProperty('MOS_DOCUMENT_RUN') || 'null');
-    return !!s && s.state !== 'COMPLETE';
+    return !!s && s.state !== 'COMPLETE' && (s.state !== 'CANCELLED' || s.lease?.expiresAt > Date.now());
   } catch (_) { return true; } // Unreadable state must not start unrelated work.
 }
 
