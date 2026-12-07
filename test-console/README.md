@@ -10,7 +10,7 @@ Use [DOCUMENT_TEST.md](./DOCUMENT_TEST.md) for the document workflow.
 
 | File | Responsibility |
 | --- | --- |
-| Index.html | UI, browser-side status, Start/Pause/Resume and fixture buttons |
+| Index.html | UI, browser-side status, Start/Pause/Resume/Cancel and fixture buttons |
 | Console.js | Web-app entry point, registry and offline demo |
 | Config.js | DEV resource policy and configuration checks |
 | Bridge.js | Fixture queue, dispatcher and result contract |

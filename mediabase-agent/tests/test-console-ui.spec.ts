@@ -14,15 +14,16 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
       return (...args:unknown[])=>{
         (window as any).testCalls.push({method:key,args});
         if(key==='mosStartDocumentTest')run={runId:'document-run',documentName:'real.pdf',state:'RUNNING',phase:'EXTRACTION',contactsImported:0,eligibleContacts:0,excludedContacts:0,contactsResearched:0,platformJobs:0,candidates:0,usage:{requests:0,estimatedUsd:null},busy:false};
-        if(key==='mosControlDocumentTest')run={...run,state:args[0]==='resume'?'RUNNING':'PAUSED'};
+        if(key==='mosControlDocumentTest'){
+          const state=args[0]==='cancel'?'CANCELLED':args[0]==='resume'?'RUNNING':'PAUSED';
+          run={...run,state,code:state==='CANCELLED'?'DOCUMENT_CANCELLED_BY_USER':''};
+        }
         if(key==='mosAdvanceDocumentTest')run=run.reviewEachBatch?{...run,state:'PAUSED',contactsResearched:5,code:'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING'}:{...run,state:'COMPLETE',phase:'COMPLETE',contactsImported:11,eligibleContacts:11,contactsResearched:11,imported:true,archived:true,usage:{requests:12,estimatedUsd:null,unknownUsageRequests:0}};
-        if(key==='mosPrepareNextDocument')run=null;
-        const data=key==='mosPrepareNextDocument'?{ok:true,code:'NEXT_DOCUMENT_READY'}:
-          key==='mosGetNextDocumentSetup'?{ok:true,canPrepare:true}:
-          key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
+        const data=key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
           key==='mosGetSetupStatus'?{configuration:{ready:true,checks:[]},workflows:[]}:
           key==='mosGetTestDashboard'?{ready,workerOnline:ready,jobs:[]}:
-          key==='mosGetPickupStatus'?{enabled:true,queuedCount:3}:
+          key==='mosGetPickupStatus'?{enabled:true,queuedCount:3,storage:{contactsCells:1200,extractionCells:950,
+            extractionMs:6200,researchMs:null,archive:{mode:'preview',count:2}}}:
           key==='mosQueueTest'?{ok:true,jobId:args[2],state:'QUEUED'}:{};
         queueMicrotask(()=>success?.(data));
       };
@@ -34,6 +35,24 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
 test('report pickup shows the waiting count',async({page})=>{
   await consolePage(page,true);
   await expect(page.locator('#pickup-queue')).toHaveText('3 reports waiting');
+  await expect(page.locator('#pickup-storage')).toContainText('Contacts 1,200');
+  await expect(page.locator('#pickup-storage')).toContainText('2 eligible for archive');
+  await expect(page.getByRole('heading',{name:'Prepare another document demo'})).toHaveCount(0);
+});
+
+test('cancel confirms the report and removes its resume action', async ({page}) => {
+  await consolePage(page, true, true, true);
+  const cancel = page.getByRole('button', {name: 'Cancel report'});
+  page.once('dialog', dialog => dialog.dismiss());
+  await cancel.click();
+  await expect(cancel).toBeEnabled();
+  page.once('dialog', dialog => dialog.accept());
+  await cancel.click();
+  await expect(page.locator('#document-status')).toContainText('Cancelled. Saved results are kept.');
+  await expect(page.getByRole('button', {name: 'Continue next batch'})).toBeDisabled();
+  await expect(cancel).toBeDisabled();
+  const calls = await page.evaluate(() => (window as any).testCalls.filter((call: any) => call.method === 'mosControlDocumentTest'));
+  expect(calls).toEqual([{method: 'mosControlDocumentTest', args: ['cancel', 'document-run']}]);
 });
 
 test('MLC demo creates the linked example and downloads only when an approved batch is available', async ({page}) => {

@@ -1,10 +1,11 @@
 import { test, expect, type Browser } from '@playwright/test';
-import { createLiveFormPreview, fillLiveTextPreview, type LivePreviewResult } from '../src/browser/mediabaseLivePreview';
+import { createLiveFormPreview, fillLiveTextPreview, type LivePreviewAudio, type LivePreviewResult } from '../src/browser/mediabaseLivePreview';
 import { permitsInspectionRequest, MEDIABASE_INSPECTION_URL } from '../src/browser/mediabaseReadOnlyInspection';
 import { expectedFormState } from '../src/submission/formPreflight';
 import { startAudioIntake } from '../src/browser/audioIntakeServer';
 import { buildMp3 } from './support/audioFixtures';
 import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
 
 const record = { submitterName: 'Fictional reviewer', company: '', phone: '',
   email: 'fiction@example.test', artist: 'Fictional Artist', title: 'Fictional Song',
@@ -38,6 +39,14 @@ test('live-name mapping fills and verifies text and explicit declarations, with 
   await expect(page.getByRole('button', { name: 'Submit' })).toBeDisabled();
   expect(await page.locator('form').getAttribute('action')).toBeNull();
   expect(await page.locator('input:not(:disabled)').count()).toBe(0);
+});
+
+test('original layout retains the surrounding page and reviewed date with submission disabled', async ({ page }) => {
+  await page.setContent('<header>Mediabase</header>' + markup());
+  await fillLiveTextPreview(page, plan(), true);
+  await expect(page.locator('header')).toHaveText('Mediabase');
+  await expect(page.locator('[name=OfficialReleaseDate]')).toHaveValue(record.officialReleaseDate);
+  await expect(page.getByRole('button', { name: 'Submit' })).toBeDisabled();
 });
 
 for (const issue of ['missing', 'length', 'radio', 'extra', 'file']) {
@@ -78,8 +87,15 @@ test('server requires a verified snapshot and consent, and rejects client-suppli
   const result: LivePreviewResult = { status: 'LIVE_TEXT_PREVIEW_VERIFIED', textFieldsChecked: 17,
     radioGroupsChecked: 5, audioFilesAttached: 0, readyForSubmission: false };
   let closed = false;
+  const attached: Buffer[] = [];
   const app = await startAudioIntake({ port: 0, livePreview: {
-    async open(p) { received.push(p); return result; },
+    async open(p, audio) {
+      received.push(p);
+      if (!audio) return result;
+      attached.push(await fs.readFile(audio.path));
+      await audio.remove();
+      return { ...result, status: 'LIVE_AUDIO_PREVIEW_VERIFIED', audioFilesAttached: 1, audioHashVerified: true };
+    },
     async close() { closed = true; }
   } });
   try {
@@ -101,8 +117,14 @@ test('server requires a verified snapshot and consent, and rejects client-suppli
     }, body: Uint8Array.from(bytes).buffer });
     const snapshot = await prepared.json();
     expect(prepared.status).toBe(200);
+    const sendAudio = (audio = bytes, consent = 'true') => fetch(app.origin + '/api/live-form-preview', {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/octet-stream',
+        'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': consent },
+      body: Uint8Array.from(audio).buffer
+    });
     const body = { previewId: snapshot.previewId, confirmTextPreview: true };
     expect((await send(body)).status).toBe(409);
+    expect((await sendAudio()).status).toBe(409);
     const observed = { text: { ...snapshot.plan.text, submissionId: snapshot.previewId },
       radios: snapshot.plan.radios, fileInputs: [{ name: 'audioFile', multiple: false,
         files: [{ name: 'fiction.mp3', size: bytes.length, sha256, type: 'audio/mpeg' }] }],
@@ -115,6 +137,13 @@ test('server requires a verified snapshot and consent, and rejects client-suppli
     expect(received).toHaveLength(0);
     expect(await (await send(body)).json()).toEqual(result);
     expect(received).toEqual([snapshot.plan]);
+    expect((await sendAudio(bytes, 'false')).status).toBe(400);
+    const tampered = Buffer.from(bytes);
+    tampered[tampered.length - 1] ^= 1;
+    expect(await (await sendAudio(tampered)).json()).toEqual({ error: 'UPLOAD_INTEGRITY_FAILED' });
+    expect(attached).toHaveLength(0);
+    expect(await (await sendAudio()).json()).toMatchObject({ status: 'LIVE_AUDIO_PREVIEW_VERIFIED', audioHashVerified: true });
+    expect(attached).toEqual([bytes]);
     observed.text.title = 'changed'; await verify();
     expect((await send(body)).status).toBe(409);
     expect((await fetch(app.origin + '/api/submit', { method: 'POST' })).status).toBe(404);
@@ -177,24 +206,74 @@ test('browser session disables scripts and freezes all requests before showing r
   } finally { await session.close(); }
 });
 
-test('UI exposes live preview only after local verification and hides it after edits', async ({ page }) => {
-  const opened: unknown[] = [];
+test('locked live form reads back the selected audio and blocks a submit request', async ({ browser, browserName }, info) => {
+  test.skip(browserName !== 'chromium', 'The production preview opens Chromium.');
+  let context: Awaited<ReturnType<Browser['newContext']>> | undefined;
+  const launcher = async () => ({
+    async newContext(options: Parameters<Browser['newContext']>[0]) {
+      context = await browser.newContext({ ...options, deviceScaleFactor: undefined, isMobile: undefined });
+      // Keep the fixture offline even when testing a regression in the production guard.
+      await context.route('**/*', route => route.abort('blockedbyclient'));
+      const newPage = context.newPage.bind(context);
+      context.newPage = async () => {
+        const page = await newPage();
+        await page.route(MEDIABASE_INSPECTION_URL, route => route.fulfill({ contentType: 'text/html',
+          body: markup().replace('action="/must-never-submit"',
+            'action="/mbapp/NewMusicNotification" enctype="multipart/form-data"') }), { times: 1 });
+        return page;
+      };
+      return context;
+    },
+    async close() { await context?.close(); }
+  }) as unknown as Browser;
+  const session = createLiveFormPreview(launcher);
+  const bytes = buildMp3({ ...record, year: '2026' });
+  const path = info.outputPath('fiction.mp3');
+  await fs.mkdir(info.outputDir, { recursive: true });
+  await fs.writeFile(path, bytes);
+  const audio: LivePreviewAudio = { path, recordingYear: '2026', remove: () => fs.unlink(path) };
+  const p = plan();
+  p.upload = { fileName: 'fiction.mp3', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  try {
+    expect(await session.open(p, audio)).toMatchObject({ status: 'LIVE_AUDIO_PREVIEW_VERIFIED',
+      audioFilesAttached: 1, audioHashVerified: true, readyForSubmission: false });
+    const page = context!.pages()[0];
+    await expect(page.locator('#live-preview-notice')).toContainText('Recording year: 2026');
+    await expect(page.locator('[name=TrackIsrc]')).toHaveValue(record.isrc);
+    await expect(page.locator('[name=AudioFile]')).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    expect(await page.evaluate(async () => {
+      try { await fetch(location.href, { method: 'POST', body: 'fictional' }); return true; }
+      catch { return false; }
+    })).toBe(false);
+    await page.close();
+    await expect.poll(async () => fs.stat(path).then(() => true, () => false)).toBe(false);
+  } finally { await session.close(); }
+});
+
+test('UI attaches verified audio only after confirmation and hides live preview after edits', async ({ page }) => {
+  const opened: Buffer[] = [];
   const app = await startAudioIntake({ port: 0, livePreview: {
-    async open(p) { opened.push(p); return { status: 'LIVE_TEXT_PREVIEW_VERIFIED',
-      textFieldsChecked: 17, radioGroupsChecked: 5, audioFilesAttached: 0, readyForSubmission: false }; },
+    async open(_plan, audio) {
+      expect(audio).toBeDefined();
+      opened.push(await fs.readFile(audio!.path));
+      await audio!.remove();
+      return { status: 'LIVE_AUDIO_PREVIEW_VERIFIED', textFieldsChecked: 17, radioGroupsChecked: 5,
+        audioFilesAttached: 1, audioHashVerified: true, readyForSubmission: false };
+    },
     async close() {}
   } });
   try {
     await page.goto(app.origin);
-    await page.locator('#files').setInputFiles({ name: 'fiction.mp3', mimeType: 'audio/mpeg',
-      buffer: buildMp3({ artist: record.artist, title: record.title, isrc: record.isrc }) });
+    const bytes = buildMp3({ artist: record.artist, title: record.title, isrc: record.isrc });
+    await page.locator('#files').setInputFiles({ name: 'fiction.mp3', mimeType: 'audio/mpeg', buffer: bytes });
     await page.locator('#inspect').click();
     await expect(page.locator('#progress')).toContainText('Complete: 1 of 1');
     await page.getByRole('button', { name: 'Review & fill form', exact: true }).click();
     const form = page.locator('#audio-review');
     await expect(page.locator('#live-preview-options')).toBeHidden();
     for (const key of ['submitterName', 'email', 'officialReleaseDate']) {
-      await form.locator(`[name=${key}]`).fill(record[key as keyof typeof record] as string);
+      await form.locator(`[name=${key}]`).fill(key === 'officialReleaseDate' ? '2026-12-04' : record[key as keyof typeof record] as string);
     }
     await form.locator('[name=reviewerName]').fill('Fictional reviewer');
     for (const key of ['generativeAiAudioDeclaration', 'independentLabelDeclaration',
@@ -209,7 +288,7 @@ test('UI exposes live preview only after local verification and hides it after e
     await page.locator('#confirm-live-preview').check();
     await page.locator('#open-live-preview').click();
     await expect(page.locator('#form-workflow-status')).toContainText('Actual Mediabase form opened');
-    expect(opened).toHaveLength(1);
+    expect(opened).toEqual([bytes]);
     await expect(page.locator('#confirm-live-preview')).not.toBeChecked();
     await form.locator('[name=title]').fill('Edited recording');
     await expect(page.locator('#live-preview-options')).toBeHidden();

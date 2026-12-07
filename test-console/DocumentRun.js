@@ -1,8 +1,9 @@
-/** DEV-only real-document controller. No triggers, automatic approval or outreach.
+/** DEV-only real-document controller. No automatic approval or outreach.
  * Public functions return explicit safe fields. Actual work starts only via Start/Resume.
- * The browser requests successive bounded invocations; state/checkpoints survive closure.
+ * The browser advances manual tests. Daily pickup advances its reports server-side.
  */
 const MOS_DOCUMENT_STATE = 'MOS_DOCUMENT_RUN';
+const MOS_DOCUMENT_CANCELLED_FILE = 'MOS_CANCELLED_PDF_';
 const MOS_DOCUMENT_USAGE = 'MOS_Document_Usage';
 const MOS_DOCUMENT_USAGE_HEADERS = ['Request ID','Run ID','Phase','Model','Started At','Completed At',
   'Status','Input Tokens','Output Tokens','Reasoning Tokens','Web Searches','Input USD / 1M',
@@ -17,6 +18,19 @@ function mosDocumentRead_() {
 function mosDocumentSave_(s) {
   s.updatedAt = new Date().toISOString();
   PropertiesService.getScriptProperties().setProperty(MOS_DOCUMENT_STATE, JSON.stringify(s));
+}
+function mosDocumentTerminal_(s) {
+  return s?.state === 'COMPLETE' || s?.state === 'CANCELLED';
+}
+function mosDocumentWasCancelled_(fileId) {
+  return !!PropertiesService.getScriptProperties().getProperty(MOS_DOCUMENT_CANCELLED_FILE + fileId);
+}
+function mosDocumentAssertNotCancelled_() {
+  if (MOS_DOCUMENT_EXECUTION) {
+    const run = mosDocumentRead_();
+    mosDocumentRequire_(run?.runId === MOS_DOCUMENT_EXECUTION.runId && run.state !== 'CANCELLED',
+      'DOCUMENT_CANCELLED_BY_USER');
+  }
 }
 function mosDocumentLock_(fn) {
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
@@ -216,6 +230,9 @@ function mosDocumentSafeCode_(error) {
   if (error?.code === 'SHEET_CAPACITY_FAILED') return error.code;
   const code = String(error?.message || '');
   if (/Lock timeout|timed out.*lock|lock.*timed out/i.test(code)) return 'LOCK_BUSY_RETRYABLE';
+  if (/service invoked too many times in a short time|service (?:spreadsheets|drive) timed out|service unavailable/i.test(code)) {
+    return 'TEMPORARY_GOOGLE_SERVICE_ERROR';
+  }
   return /^[A-Z][A-Z0-9_]{3,85}$/.test(code) ? code : 'DOCUMENT_STEP_FAILED_CHECK_EXECUTION_LOG';
 }
 /** Start remains idempotent within the currently prepared document session. */
@@ -230,13 +247,19 @@ function mosStartDocument_(pickupId) {
       if (pickupId) {
         mosRequirePickupItem_(pickupId);
         if (previous?.documentId === pickupId) return;
-        mosDocumentRequire_(!previous || (previous.state === 'COMPLETE' && !previous.lease), 'FINISH_CURRENT_DOCUMENT_FIRST');
+        mosDocumentRequire_(!previous || (mosDocumentTerminal_(previous) && !(previous.lease?.expiresAt > Date.now())),
+          'FINISH_CURRENT_DOCUMENT_FIRST');
       } else {
         if (previous) return;
         mosRequireManualSetup_();
         mosDocumentEmpty_(ctx);
       }
       const file = mosDocumentInput_(ctx, pickupId, false, !!pickupId);
+      if (!pickupId) {
+        const queued = PropertiesService.getScriptProperties().getProperty(MOS_PICKUP.item + file.getId());
+        mosDocumentRequire_(!queued, 'REPORT_ALREADY_IN_DAILY_QUEUE');
+      }
+      mosDocumentRequire_(!mosDocumentWasCancelled_(file.getId()), 'DOCUMENT_CANCELLED_BY_USER');
       const checkpoint = pickupId && JSON.parse(ctx.p['MA_REPORT_' + pickupId] || 'null');
       const digest = marketingFullDigest_(file.getBlob().getBytes());
       if (checkpoint?.contentDigest) marketingCheckReportDigest_(digest, checkpoint.contentDigest);
@@ -257,9 +280,21 @@ function mosControlDocumentTest(action, expectedRunId) {
   try {
     mosDocumentLock_(() => {
       mosDocumentContext_(); const s = mosDocumentRead_();
-      mosDocumentRequire_(s && ['pause','resume'].includes(action), 'INVALID_DOCUMENT_ACTION');
+      mosDocumentRequire_(s && ['pause','resume','cancel'].includes(action), 'INVALID_DOCUMENT_ACTION');
+      mosDocumentRequire_(action !== 'cancel' || !!expectedRunId, 'DOCUMENT_RUN_MISMATCH');
       mosDocumentRequire_(!expectedRunId || s.runId === expectedRunId, 'DOCUMENT_RUN_MISMATCH');
-      if (s.state === 'COMPLETE') return;
+      if (mosDocumentTerminal_(s) && !(s.state === 'CANCELLED' && action === 'cancel')) return;
+      if (action === 'cancel') {
+        const p = PropertiesService.getScriptProperties();
+        s.state = 'CANCELLED'; s.code = 'DOCUMENT_CANCELLED_BY_USER'; s.pauseAfterBatch = false;
+        if (!(s.lease?.expiresAt > Date.now())) s.lease = null;
+        s.updatedAt = new Date().toISOString();
+        p.setProperties({[MOS_DOCUMENT_STATE]: JSON.stringify(s), [MOS_DOCUMENT_CANCELLED_FILE + s.documentId]: s.runId});
+        if (p.getProperty(MOS_PICKUP.clock) && p.getProperty(MOS_PICKUP.active) && !mosPickupHasTicket_(p)) {
+          mosPickupSchedule_(1);
+        }
+        return;
+      }
       if (action === 'resume') {
         mosDocumentRequire_(!s.lease || s.lease.expiresAt <= Date.now(), 'CURRENT_BATCH_STILL_RUNNING');
         if (s.scheduled) mosRequirePickupItem_(s.documentId);
@@ -282,6 +317,7 @@ function mosAdvanceDocumentTest(runId) {
   return mosAdvanceDocument_(runId, null);
 }
 function mosAdvanceDocument_(runId, pickupId) {
+  const started = Date.now();
   let owned = null;
   try {
     owned = mosDocumentLock_(() => {
@@ -324,7 +360,8 @@ function mosAdvanceDocument_(runId, pickupId) {
     }
     mosDocumentLock_(() => {
       const ctx = mosDocumentContext_(), s = mosDocumentRead_();
-      mosDocumentRequire_(s.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');
+      mosDocumentRequire_(s?.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');
+      if (s.state === 'CANCELLED') { s.lease = null; mosDocumentSave_(s); return; }
       const x = mosDocumentProgress_(ctx, s);
       if (s.phase === 'EXTRACTION' && x.imported) {
         mosDocumentInput_(ctx, s.documentId, true, s.scheduled);
@@ -358,10 +395,13 @@ function mosAdvanceDocument_(runId, pickupId) {
       s.lease = null; mosDocumentSave_(s);
     });
   } catch (e) {
-    console.error(mosRedact_(String(e && e.stack || e)));
+    if (mosDocumentSafeCode_(e) !== 'DOCUMENT_CANCELLED_BY_USER') console.error(mosRedact_(String(e && e.stack || e)));
     if (owned) mosDocumentLock_(() => {
       const s = mosDocumentRead_();
-      if (s?.lease?.id === owned.lease.id) { s.state = 'PAUSED'; s.code = mosDocumentSafeCode_(e); s.lease = null; mosDocumentSave_(s); }
+      if (s?.lease?.id === owned.lease.id) {
+        if (s.state !== 'CANCELLED') { s.state = 'PAUSED'; s.code = mosDocumentSafeCode_(e); }
+        s.lease = null; mosDocumentSave_(s);
+      }
     });
     else {
       const code = mosDocumentSafeCode_(e);
@@ -374,12 +414,16 @@ function mosAdvanceDocument_(runId, pickupId) {
       });
       return {ready: false, code};
     }
-  } finally { MOS_DOCUMENT_EXECUTION = null; }
+  } finally {
+    MOS_DOCUMENT_EXECUTION = null;
+    if (owned && typeof mosStorageRecordBatch_ === 'function') mosStorageRecordBatch_(owned.phase, Date.now() - started);
+  }
   return mosGetDocumentStatus();
 }
 /** Called immediately before each paid request. STARTED is persisted first. */
 function mosDocumentBeforeRequest_(phase, model) {
   mosDocumentRequire_(!MOS_DOCUMENT_ACCOUNTING_FAILED, 'USAGE_RECORDING_FAILED');
+  mosDocumentAssertNotCancelled_();
   const ctx = mosDocumentContext_(), s = mosDocumentRead_();
   mosDocumentRequire_(MOS_DOCUMENT_EXECUTION && s?.state === 'RUNNING' && s.runId === MOS_DOCUMENT_EXECUTION.runId &&
     s.lease?.id === MOS_DOCUMENT_EXECUTION.leaseId && s.lease.expiresAt > Date.now(), 'DOCUMENT_CONTROLLER_REQUIRED');
@@ -394,13 +438,19 @@ function mosDocumentBeforeRequest_(phase, model) {
     mosDocumentRequire_(progress.jobs.every(j => all.includes(j[1]) &&
       (!['QUEUED','PROCESSING'].includes(j[5]) || s.sharedBooks || ids.includes(j[1]))), 'OUT_OF_COHORT_JOB');
   }
-  const sheet = ctx.db.getSheetByName(MOS_DOCUMENT_USAGE) || ctx.db.insertSheet(MOS_DOCUMENT_USAGE);
-  if (!sheet.getLastRow()) sheet.appendRow(MOS_DOCUMENT_USAGE_HEADERS);
-  const requestId = Utilities.getUuid();
-  sheet.appendRow([requestId, s.runId, phase, model, new Date().toISOString(), '', 'STARTED', '', '', '', '',
-    ctx.p.OPENAI_INPUT_USD_PER_1M_TOKENS || '', ctx.p.OPENAI_OUTPUT_USD_PER_1M_TOKENS || '', ctx.p.OPENAI_WEB_SEARCH_USD_PER_1K_CALLS || '']);
-  SpreadsheetApp.flush();
-  return {requestId, row: sheet.getLastRow(), databaseId: ctx.p.CONTACT_DATABASE_SPREADSHEET_ID};
+  return mosDocumentLock_(() => {
+    mosDocumentAssertNotCancelled_();
+    const current = mosDocumentRead_();
+    mosDocumentRequire_(current?.state === 'RUNNING' && current.lease?.id === s.lease.id &&
+      current.lease.expiresAt > Date.now(), 'DOCUMENT_CONTROLLER_REQUIRED');
+    const sheet = ctx.db.getSheetByName(MOS_DOCUMENT_USAGE) || ctx.db.insertSheet(MOS_DOCUMENT_USAGE);
+    if (!sheet.getLastRow()) sheet.appendRow(MOS_DOCUMENT_USAGE_HEADERS);
+    const requestId = Utilities.getUuid();
+    sheet.appendRow([requestId, s.runId, phase, model, new Date().toISOString(), '', 'STARTED', '', '', '', '',
+      ctx.p.OPENAI_INPUT_USD_PER_1M_TOKENS || '', ctx.p.OPENAI_OUTPUT_USD_PER_1M_TOKENS || '', ctx.p.OPENAI_WEB_SEARCH_USD_PER_1K_CALLS || '']);
+    SpreadsheetApp.flush();
+    return {requestId, row: sheet.getLastRow(), databaseId: ctx.p.CONTACT_DATABASE_SPREADSHEET_ID};
+  });
 }
 function mosDocumentRecordRequest_(request, usage, searches) {
   try {
@@ -437,20 +487,7 @@ function mosDocumentCheckNewSheet_(id, oldId) {
     file.getMimeType() === 'application/vnd.google-apps.spreadsheet', 'NEW_SHEET_MUST_BE_IN_SAME_DEV_FOLDER');
   mosDocumentRequire_(SpreadsheetApp.openById(id).getSheets().every(s => s.getLastRow() === 0), 'NEW_SPREADSHEET_MUST_BE_EMPTY');
 }
-function mosGetNextDocumentSetup() {
-  try {
-    const store = PropertiesService.getScriptProperties();
-    const pending = JSON.parse(store.getProperty('MOS_DOCUMENT_SWITCH') || 'null');
-    if (pending) return {ok: true, pending: true, requestId: pending.requestId,
-      extraction: pending.extraction, contacts: pending.contacts};
-    const ctx = mosDocumentContext_(), run = mosDocumentRead_();
-    return {ok: true, canPrepare: !!run && run.state === 'COMPLETE' && !run.lease};
-  } catch (e) { return {ok: false, code: mosDocumentSafeCode_(e)}; }
-}
-/** Setup only, no extraction/search. The UI separately confirms Start afterwards. */
-function mosPrepareNextDocument(extraction, contacts, requestId, consent) {
-  return mosPrepareDocument_(extraction, contacts, requestId, consent, null);
-}
+/** Keep the previous sheet-switch implementation available to recover its saved journal. */
 function mosPrepareDocument_(extraction, contacts, requestId, consent, pickupId) {
   try {
     mosDocumentRequire_(consent === 'PREPARE_NEW_RUN' &&
@@ -468,7 +505,7 @@ function mosPrepareDocument_(extraction, contacts, requestId, consent, pickupId)
       }
       if (!pending) {
         const ctx = mosDocumentContext_(), run = mosDocumentRead_();
-        mosDocumentRequire_(run && run.state === 'COMPLETE' && !run.lease, 'FINISH_CURRENT_DOCUMENT_FIRST');
+        mosDocumentRequire_(mosDocumentTerminal_(run) && !run.lease, 'FINISH_CURRENT_DOCUMENT_FIRST');
         mosDocumentRequire_(!ctx.p.MA_RUN_LEASE && !ctx.p.MA06_ENRICHMENT_LEASE, 'OTHER_EXECUTION_LEASE_PRESENT');
         const oldIds = MOS_RESOURCE_KEYS.map(k => ctx.p[k]);
         mosDocumentRequire_(sourceId !== dbId && !oldIds.includes(sourceId) && !oldIds.includes(dbId), 'NEW_DISTINCT_SPREADSHEETS_REQUIRED');

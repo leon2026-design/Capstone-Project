@@ -31,6 +31,40 @@ test('full document progresses through 5, 5, 1 contacts without resetting data o
 test('database containing imported data cannot start a new document',()=>{const t=fixture();t.master.appendRow(['CT-existing']);const s=t.c.mosStartDocumentTest();assert.equal(s.code,'FRESH_DEV_DATABASE_REQUIRED');assert.equal(t.paid(),0);});
 test('stale cohort is rejected without replacing contact IDs',()=>{const t=fixture();t.p.MA06_CONTACT_IDS='CT-old';assert.equal(t.c.mosStartDocumentTest().code,'STALE_COHORT_OR_LEASE');assert.equal(t.p.MA06_CONTACT_IDS,'CT-old');});
 test('pause prevents subsequent batches; resume continues the same run',()=>{const t=fixture(),id=importReport(t);t.c.mosControlDocumentTest('pause');t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,0);assert.equal(t.c.mosControlDocumentTest('resume').run.runId,id);t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,1);});
+test('cancelling before extraction requires the current run ID and cannot be resumed', () => {
+  const t = fixture(), id = start(t);
+  for (const stale of [undefined, 'old-run']) {
+    assert.equal(t.c.mosControlDocumentTest('cancel', stale).code, 'DOCUMENT_RUN_MISMATCH');
+  }
+  assert.equal(t.c.mosControlDocumentTest('cancel', id).run.state, 'CANCELLED');
+  assert.equal(t.c.mosControlDocumentTest('resume', id).run.state, 'CANCELLED');
+  assert.equal(t.c.mosAdvanceDocumentTest(id).run.state, 'CANCELLED');
+  assert.equal(t.paid(), 0);
+  assert.equal(t.p.MOS_CANCELLED_PDF_PDF_ID, id);
+});
+
+for (const phase of ['extraction', 'research']) {
+  test(`cancelling during ${phase} records the active request and blocks the next one`, () => {
+    const t = fixture(), id = phase === 'extraction' ? start(t) : importReport(t);
+    const worker = phase === 'extraction' ? 'runMarketingAgent' : 'runDJEnrichmentLive';
+    t.c[worker] = () => {
+      const request = t.c.mosDocumentBeforeRequest_(phase, 'model');
+      const cancelled = t.c.mosControlDocumentTest('cancel', id).run;
+      assert.equal(cancelled.state, 'CANCELLED');
+      assert.equal(cancelled.busy, true);
+      t.c.mosDocumentRecordRequest_(request, {input_tokens: 1000}, 0);
+      t.c.mosDocumentBeforeRequest_(phase, 'model');
+      assert.fail('a second paid request must never be authorized');
+    };
+    const result = t.c.mosAdvanceDocumentTest(id).run;
+    assert.equal(result.state, 'CANCELLED');
+    assert.equal(result.busy, false);
+    assert.equal(result.usage.requests, 1);
+    assert.equal(result.usage.inputTokens, 1000);
+    assert.equal(t.errors.length, 0);
+    assert.equal(t.master.getLastRow(), phase === 'extraction' ? 1 : 12);
+  });
+}
 test('lock timeout is recoverable and resume preserves the import, cohort and existing jobs',()=>{
  const t=fixture(),id=importReport(t),before=JSON.stringify(t.master.rows);
  const run=t.c.runDJEnrichmentLive;t.c.runDJEnrichmentLive=()=>{throw Error('Lock timeout: another process was holding the lock for too long.');};
@@ -108,7 +142,7 @@ function rotationFixture(){
  p.MA_JOB_PDF_ID=JSON.stringify({sections:[{done:true}]});p.MA_CONTENT_digest='old-content';
  let archives=0;const output={createFile:(name,body)=>{archives++;const f={getId:()=> 'ARCHIVE_'+archives,getBlob:()=>({getDataAsString:()=>body})};files[f.getId()]=f;return f;}};
  c.mosDocumentContext_=()=>{c.mosDocumentRead_();return{p,input:t.ctx.input,output,db:t.books[p.CONTACT_DATABASE_SPREADSHEET_ID],source:t.books[p.SPREADSHEET_DATA_EXTRACTION]};};
- return {...t,files,output,archives:()=>archives,prepare:()=>c.mosPrepareNextDocument(nextSource,nextDb,requestId,'PREPARE_NEW_RUN')};
+ return {...t,files,output,archives:()=>archives,prepare:()=>c.mosPrepareDocument_(nextSource,nextDb,requestId,'PREPARE_NEW_RUN',null)};
 }
 test('new session archives only checkpoints, preserves old books and requires a separate Start',()=>{
  const t=rotationFixture(),before=JSON.stringify(t.master.rows),oldState=t.p.MOS_DOCUMENT_RUN;
@@ -130,7 +164,7 @@ test('rejects populated, reused, same or out-of-folder new books before archivin
  if(mode==='populated')t.books[nextDb].sheets[0].appendRow(['data']);
  if(mode==='reused')source='DATABASE';if(mode==='same')db=source;
  if(mode==='folder')t.files[nextDb].getParents=()=>({hasNext:()=>false});
- assert.equal(t.c.mosPrepareNextDocument(source,db,requestId,'PREPARE_NEW_RUN').ok,false);assert.equal(t.archives(),0);}
+ assert.equal(t.c.mosPrepareDocument_(source,db,requestId,'PREPARE_NEW_RUN',null).ok,false);assert.equal(t.archives(),0);}
 });
 test('archive failure cannot change live bindings or checkpoints',()=>{
  const t=rotationFixture(),before=JSON.stringify(t.p);t.output.createFile=()=>{throw Error('write failure');};
@@ -143,7 +177,6 @@ test('interrupted property switch blocks work and retry completes the same journ
  assert.equal(t.prepare().ok,false);assert.ok(t.p.MOS_DOCUMENT_SWITCH);
  assert.throws(()=>t.c.mosDocumentRead_(),/DOCUMENT_SETUP_INCOMPLETE/);
  assert.throws(()=>t.realContext(),/DOCUMENT_SETUP_INCOMPLETE/);
- assert.equal(t.c.mosGetNextDocumentSetup().pending,true);
  assert.equal(t.prepare().ok,true);assert.equal(t.archives(),1);assert.equal(t.p.MOS_DOCUMENT_SWITCH,undefined);
 });
 test('retry recovers if last acknowledgement was saved but clearing setup guard failed',()=>{
@@ -186,6 +219,7 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   const researchBatches=[];
   c.runMarketingAgent=()=>{
     const {documentId}=c.mosDocumentRead_();
+    if (documentId === 'BROKEN') throw Error('DOCUMENT_CONTENT_CHANGED');
     if (documentId === 'COPY') {
       p.MA_REPORT_COPY=JSON.stringify({state:'IMPORTED',sheetId:123,duplicateOf:'A'});
       reports.COPY.archive();
@@ -221,10 +255,33 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});
   assert.equal(p.MOS_PICKUP_PDF_REMOVED,undefined);
   add('COPY',15);
+  add('BROKEN',12);
+  add('CANCEL',7);
   c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  const step = c.mosPickupStep_;
+  c.mosPickupStep_ = () => { throw Error('LOCK_BUSY_RETRYABLE'); };
+  for (const retries of [1,2]) {
+    c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+    assert.equal(JSON.parse(p.MOS_PICKUP_PDF_CANCEL).retries, retries);
+    assert.match(p.MOS_PICKUP_STATUS, /Retrying/);
+  }
+  c.mosPickupStep_ = step;
+  c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  const cancelledRun = c.mosDocumentRead_();
+  assert.equal(cancelledRun.documentId, 'CANCEL');
+  // A paused pickup has no successor. Cancellation must restart the queue once.
+  c.mosControlDocumentTest('pause', cancelledRun.runId);
+  c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  assert.equal(p.MOS_PICKUP_BATCH_CLOCK, undefined);
+  assert.equal(c.mosControlDocumentTest('cancel', cancelledRun.runId).run.state, 'CANCELLED');
+  assert.ok(p.MOS_PICKUP_BATCH_CLOCK);
   add('LATE');
   for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<20;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.deepEqual(order,['extract A','research A','extract B','research B'],JSON.stringify(p.MOS_PICKUP_STATUS));
+  const held = JSON.parse(p.MOS_PICKUP_PDF_BROKEN);
+  assert.equal(held.attention,'DOCUMENT_CONTENT_CHANGED');
+  assert.equal(held.checkpoint.documentId,'BROKEN');
+  assert.equal(c.mosGetPickupStatus().attention.count,1);
   assert.ok(scans>=3);assert.equal(timers.size,2);assert.equal(t.archives(),0);
   assert.deepEqual([p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID],bindings);
   assert.deepEqual(t.master.rows.slice(1,1+oldIds.length).map(r=>r[0]),oldIds);
@@ -238,8 +295,16 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.equal(t.books.SOURCE.getSheets().length,2);
   assert.ok(p.MA_CONTENT_digest && p.MA_REPORT_A && p.MA_REPORT_B && p.MA_REPORT_PDF_ID);
   assert.equal(JSON.parse(p.MA_REPORT_COPY).duplicateOf,'A');
+  assert.equal(p.MA_REPORT_CANCEL, undefined);
+  assert.ok(c.mosDocumentParents_(reports.CANCEL,'INPUT'));
   assert.ok(c.mosDocumentParents_(reports.LATE,'INPUT'));
+  assert.throws(()=>c.mosRetryPickupReport('stale-token'), /REFRESH_QUEUE_BEFORE_RETRY/);
+  c.mosRetryPickupReport(held.requestId);
+  c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  assert.equal(JSON.parse(p.MOS_PICKUP_PDF_BROKEN).checkpoint.runId, held.checkpoint.runId);
+  assert.equal(c.mosGetPickupStatus().attention.count,1);
   c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  assert.equal(p.MOS_PICKUP_PDF_CANCEL, undefined);
   const old=p.MOS_PICKUP_BATCH_CLOCK;c.mosSetDailyPickup(false);c.mosPickupBatch_({triggerUid:old});
   assert.equal(timers.size,0);assert.equal(order.length,4);
 });

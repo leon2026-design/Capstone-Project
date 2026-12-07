@@ -1,16 +1,39 @@
-# Reviewed audio to actual Mediabase text preview
+# Reviewed audio in the live Mediabase form
 
-Run from mediabase-agent:
+## Start audio intake at Windows sign-in
+
+From PowerShell in the repository’s `mediabase-agent` directory, run this once:
+
+```powershell
+npm ci
+npx playwright install chromium
+.\scripts\install-audio-intake-startup.ps1
+```
+
+The installer starts audio intake now and creates a per-user Startup shortcut.
+Open **Mediabase → Open real audio intake** in MOS on that computer. The worker
+listens at `http://127.0.0.1:4318/`, and its log is in
+`%LOCALAPPDATA%\MOS\audio-intake.log`. Run the installer again after moving the
+checkout. To disable automatic startup, remove **MOS Audio Intake** from
+`shell:startup`.
+
+## Start manually for a development test
+
+Open a terminal in `mediabase-agent`. On macOS or Linux, run:
 
     MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake
+
+In PowerShell, set the variable with `$env:MEDIABASE_LIVE_FORM_PREVIEW = 'true'`
+and then run `npm run audio:intake`.
 
 The feature is off when that variable is absent. Existing mock filling remains available.
 
 1. Inspect a file or nested folder.
 2. Review a passing file and explicitly confirm metadata, declarations and exact audio.
 3. Fill and verify the local mock form.
-4. Check the separate live-text-preview confirmation and click Open live text preview.
-5. Review the separate browser window. Stop the server with Ctrl+C when finished.
+4. Confirm the exact recording, then click **Preview on live Mediabase with audio**.
+5. In the separate browser window, compare the filled text and declarations and
+   check the selected filename and recording year. Close the window when finished.
 
 Chromium must be installed:
 
@@ -19,25 +42,29 @@ Chromium must be installed:
 The adapter loads only the exact public form and same-origin passive assets under
 the unchanged read-only inspector policy. Redirects are rejected. Site JavaScript
 and service workers are disabled. Before any values are filled, a second guard
-blocks every subsequent network request. Audio is never attached to the live page.
+blocks every subsequent network request. The agent selects the reviewed copy
+in the site's actual audio input and independently confirms the filename, size,
+and SHA-256 from the browser's file picker. The audio remains on this computer.
 Controls and links are locked. The window closes after ten minutes, on server
-shutdown, or when another live preview replaces it.
+shutdown, or when another live preview replaces it. The temporary audio copy
+is removed when the window closes.
 
 Only an unexpired server-held snapshot with successful local verification can be
-used. The endpoint accepts a snapshot ID and explicit consent, not replacement
+used. The endpoint requires a snapshot ID, explicit consent, and audio bytes
+that match the server-held reviewed hash. The frontend cannot supply replacement
 fields or a destination URL. Explicit yes/no declarations map to true/false.
 Remember Me stays false. Changed controls and declared length limits stop preview
 without truncation. Failure responses do not contain reviewed values or contacts.
 
-This is not a production submission adapter. It does not validate site scripts,
-server acceptance, upload restrictions, receipts, or production readiness.
+The preview verifies form readback and the attached bytes. It leaves site scripts
+disabled, so Mediabase server acceptance, upload restrictions and receipts are
+unverified.
 It does not invoke OpenAI, Google writes, tag rewriting, or submission coordination.
 Existing MB-10 guards and the read-only inspector remain unchanged.
 The review UI and in-memory snapshots are not a durable production approval system.
 
-The new tests use synthetic data and do not fill the actual website.
-Real Mac browser acceptance and the complete repository regression run remain
-necessary before acceptance. Passing local tests does not prove live acceptance.
+The fixture tests use synthetic data. The public form can also be previewed with
+fictional values and a generated audio fixture without transmitting the audio.
 
 ## Responsive preview display
 

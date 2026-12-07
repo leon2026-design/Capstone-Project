@@ -49,6 +49,7 @@ function processNewPDFs(run) {
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(type);
         if (type === MimeType.CSV) continue;
         if (type !== "application/pdf" && !word) { stats.unsupported++; continue; }
+        if (typeof mosDocumentWasCancelled_ === 'function' && mosDocumentWasCancelled_(file.getId())) continue;
         // Conversion is temporary; the original Word file remains the source.
         const result = marketingProcessReport_(file,
           () => word ? marketingWordPdfBlob_(file) : file.getBlob(), targetFolder, run);
@@ -56,7 +57,7 @@ function processNewPDFs(run) {
         stats.failed += result.failed;
         stats.deferred = stats.deferred || result.deferred;
       } catch (error) {
-        if (error.leaseLost || pickupId && ['SHEET_CAPACITY_FAILED', 'REPORT_FINGERPRINT_NOT_SAVED',
+        if (error.leaseLost || error.message === 'DOCUMENT_CANCELLED_BY_USER' || pickupId && ['SHEET_CAPACITY_FAILED', 'REPORT_FINGERPRINT_NOT_SAVED',
           'DUPLICATE_REPORT_HISTORY_MISSING', 'DOCUMENT_CONTENT_CHANGED'].includes(error.code)) throw error;
         stats.failed++;
         logMarketingFailure_("REPORT", file.getId(), error);
@@ -270,10 +271,12 @@ function marketingContentInProgress_(digest, fileId) {
   const props = PropertiesService.getScriptProperties();
   return props.getKeys().some(key => {
     if (!key.startsWith("MA_JOB_") || key === "MA_JOB_" + fileId) return false;
+    const otherId = key.slice('MA_JOB_'.length);
+    if (typeof mosDocumentWasCancelled_ === 'function' && mosDocumentWasCancelled_(otherId)) return false;
     try {
       const job = JSON.parse(props.getProperty(key));
       if (job.digest !== digest || job.sections.some(section => section.failed)) return false;
-      const other = DriveApp.getFileById(key.slice("MA_JOB_".length));
+      const other = DriveApp.getFileById(otherId);
       if (other.isTrashed()) return false;
       const parents = other.getParents();
       while (parents.hasNext()) if (parents.next().getId() === PARSER_INPUT_FOLDER) return true;
@@ -533,12 +536,15 @@ function marketingResponseRows_(response, label) {
  * section is saved, through the same checkpointed finalization as before.
  */
 function marketingProcessReport_(file, blobFn, targetFolder, run) {
+  const checkCancellation = typeof mosDocumentAssertNotCancelled_ === 'function' ? mosDocumentAssertNotCancelled_ : () => {};
+  checkCancellation();
   const outcome = {state: "pending", failed: 0, deferred: false};
   const fileId = file.getId();
   if (PropertiesService.getScriptProperties().getProperty("MA_REPORT_" + fileId)) {
     const resumeDigest = marketingFullDigest_(file.getBlob().getBytes());
     marketingWithLock_(() => {
       marketingAssertOwner_(run);
+      checkCancellation();
       marketingResumeCheckpoint_(file, targetFolder, resumeDigest);
       marketingDropJob_(fileId);
     });
@@ -554,6 +560,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     if (original) {
       marketingWithLock_(() => {
         marketingAssertOwner_(run);
+        checkCancellation();
         PropertiesService.getScriptProperties().setProperty("MA_REPORT_" + fileId, JSON.stringify(
           {sheetId: original.sheetId, state: "IMPORTED", duplicateOf: original.fileId, contentDigest: fullDigest}));
         file.moveTo(targetFolder);
@@ -584,6 +591,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
         }))};
       marketingWithLock_(() => {
         marketingAssertOwner_(run);
+        checkCancellation();
         marketingDropStaged_(fileId);
         marketingSaveJob_(job);
       });
@@ -595,6 +603,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     load();
   }
   for (let i = 0; i < job.sections.length; i++) {
+    checkCancellation();
     const section = job.sections[i];
     if (section.done || section.failed || section.nextAt > Date.now()) continue;
     if (!marketingCanRequest_(run)) { outcome.deferred = true; break; }
@@ -614,6 +623,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
       }
       rows = marketingCleanReportRecords_(marketingResponseRows_(response, label));
     } catch (error) {
+      if (error.message === 'DOCUMENT_CANCELLED_BY_USER') throw error;
       if (marketingSplitSection_(run, job, i, error)) {
         logMarketingFailure_(provider.stage, fileId + "#" + (i + 1), error);
         i--;
@@ -641,6 +651,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   if (Date.now() - run.startedAt > MARKETING_REQUEST_DEADLINE_MS) { outcome.deferred = true; return outcome; }
   marketingWithLock_(() => {
     marketingAssertOwner_(run);
+    checkCancellation();
     const staged = marketingReadStaged_(job);
     const missing = job.sections.map((_, i) => i).filter(i => !staged.has(i));
     if (missing.length) {
