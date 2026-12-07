@@ -7,12 +7,61 @@
     --line: #e4e2dc;
     --edge: #d4d1c9;
     --error: #9a322b;
+    --primary-hover: #384e70;
+    --danger-hover: #fff3f1;
+    --sidebar: #f5f4f0;
+    --active: #e9e9e6;
+    --hover: #ecebe7;
+    --tag: #f0f3f8;
+    --tag-line: #dbe1eb;
+    --success-ink: #27604b;
+    --success-surface: #edf6f0;
+    --success-line: #d2e6da;
+    --warning-ink: #7a4a15;
+    --warning-surface: #fff7e6;
+    --warning-line: #ebdcbe;
+    --notice-line: #dedfdf;
+    --notice: #f0f1f2;
+    --surface: #fff;
+    --on-primary: #fff;
+    color-scheme: light;
     --rail: 230px;
     font: 14px/1.5 Inter, system-ui, sans-serif;
     color: var(--ink);
     background: var(--paper);
     font-variant-numeric: tabular-nums;
   }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --paper: #171a21;
+    --ink: #ebedf2;
+    --muted: #b2bdcc;
+    --primary: #b2cdff;
+    --line: #353d4a;
+    --edge: #485264;
+    --error: #ffaaa4;
+    --surface: #212630;
+    --on-primary: #14243e;
+    --primary-hover: #688bc4;
+    --danger-hover: #462629;
+    --sidebar: #20242d;
+    --active: #343e50;
+    --hover: #303846;
+    --tag: #27354a;
+    --tag-line: #465c7d;
+    --success-ink: #a0e0bc;
+    --success-surface: #1e392f;
+    --success-line: #3c6553;
+    --warning-ink: #ffcf91;
+    --warning-surface: #3b3021;
+    --warning-line: #695235;
+    --notice-line: #414955;
+    --notice: #262d37;
+  }
+  .theme-toggle { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); cursor: pointer }
+  .theme-toggle input { margin: 0; accent-color: var(--primary) }
+  .contact-cards { display: grid; gap: 12px }
+  .contact-review-note { display: block; width: 100%; margin: 8px 0; padding: 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); font: inherit }
   * { box-sizing: border-box }
   [hidden] { display: none !important }
   body, h1, h2, h3, p, dl { margin: 0 }
@@ -32,17 +81,17 @@
     min-height: 38px;
     padding: 8px 14px;
     border: 1px solid var(--edge);
-    background: white;
+    background: var(--surface);
     border-radius: 4px;
     font-weight: 500;
     text-decoration: none;
     transition: background 100ms, transform 100ms;
   }
   button:hover, .button:hover { background: var(--paper) }
-  .primary { background: var(--primary); color: white; border-color: var(--primary) }
-  .primary:hover { background: #384e70 }
+  .primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary) }
+  .primary:hover { background: var(--primary-hover) }
   .danger, .error { color: var(--error) }
-  .danger:hover { background: #fff3f1 }
+  .danger:hover { background: var(--danger-hover) }
   button:disabled { opacity: .55; cursor: default }
   button:enabled:active, .button:active { transform: scale(.99) }
   :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px }
@@ -67,7 +116,7 @@
     inset: 0 auto 0 0;
     width: var(--rail);
     padding: 28px 16px 20px;
-    background: #f5f4f0;
+    background: var(--sidebar);
     border-right: 1px solid var(--edge);
     display: flex;
     flex-direction: column;
@@ -97,8 +146,8 @@
     border-left: 3px solid transparent;
     border-radius: 0;
   }
-  nav [aria-current] { color: var(--primary); font-weight: 600; border-color: var(--primary); background: #e9e9e6 }
-  nav :is(button, a):hover { background: #ecebe7 }
+  nav [aria-current] { color: var(--primary); font-weight: 600; border-color: var(--primary); background: var(--active) }
+  nav :is(button, a):hover { background: var(--hover) }
   nav [data-view="developer"] { margin-top: auto; border-top: 1px solid var(--edge) }
   #nav-count { margin-left: auto; font-size: 12px; color: var(--muted) }
   main { margin-left: var(--rail); padding: 44px 32px 64px; max-width: 1440px }
@@ -109,7 +158,7 @@
   .row, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px }
   .row { justify-content: space-between }
   .actions { gap: 8px }
-  .panel, .folds { border: 1px solid var(--line); background: white; border-radius: 8px }
+  .panel, .folds { border: 1px solid var(--line); background: var(--surface); border-radius: 8px }
   .panel { padding: 24px }
   .panel > * + *, details > * + * { margin-top: 16px }
   .panel.row > * { margin: 0 }
@@ -136,14 +185,14 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--primary);
-    background: #f0f3f8;
-    border: 1px solid #dbe1eb;
+    background: var(--tag);
+    border: 1px solid var(--tag-line);
     border-radius: 4px;
     padding: 3px 8px;
   }
-  .good { color: #27604b; background: #edf6f0; border-color: #d2e6da }
-  .warning { color: #7a4a15; background: #fff7e6; border-color: #ebdcbe }
-  .notice { padding: 12px 16px; border: 1px solid #dedfdf; border-radius: 6px; background: #f0f1f2; color: var(--primary) }
+  .good { color: var(--success-ink); background: var(--success-surface); border-color: var(--success-line) }
+  .warning { color: var(--warning-ink); background: var(--warning-surface); border-color: var(--warning-line) }
+  .notice { padding: 12px 16px; border: 1px solid var(--notice-line); border-radius: 6px; background: var(--notice); color: var(--primary) }
   progress { display: block; width: 100%; height: 8px; border: 0; border-radius: 4px; background: var(--line); accent-color: var(--primary); overflow: hidden }
   progress::-webkit-progress-bar { background: var(--line) }
   progress::-webkit-progress-value { background: var(--primary) }
@@ -170,6 +219,8 @@
     aside { position: static; width: auto; border: 0; border-bottom: 1px solid var(--edge); padding: 16px 24px }
     .brand { display: flex; justify-content: space-between; align-items: center; padding: 0 }
     .brand strong { font-size: 21px }
+    .brand { gap: 8px; flex-wrap: wrap }
+    .theme-toggle { margin: 0 }
     #menu { display: block }
     #back-overview { display: inline-flex }
     nav { display: none; margin-top: 16px }

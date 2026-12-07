@@ -440,6 +440,80 @@ for (const button of document.querySelectorAll('[data-console-view]')) {
   button.onclick = () => returnToConsole(button.dataset.consoleView);
 }
 
+const releaseHistory = $('release-history');
+const releaseStatuses = {
+  CONFIRMED: 'Confirmed by operator',
+  REJECTED: 'Rejected by Mediabase',
+  NOT_SENT: 'Closed without sending'
+};
+
+async function updateReleaseHistory(decision) {
+  const refresh = $('refresh-releases');
+  if (!releaseHistory.open || refresh.disabled) return;
+  refresh.disabled = true;
+  const status = $('release-history-status');
+  const entries = $('release-history-entries');
+  try {
+    const headers = {'X-Intake-Token': token};
+    const options = decision
+      ? {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'}, body: JSON.stringify(decision)}
+      : {headers};
+    const response = await fetch('/api/release-history', options);
+    if (!response.ok) throw Error('Request failed');
+    const history = await response.json();
+    entries.replaceChildren();
+    status.textContent = history.entries.length ? '' : 'No live release history yet.';
+    for (const entry of history.entries) renderReleaseEntry(entries, entry);
+  } catch {
+    status.textContent = 'Could not confirm the history update. Refresh and check Mediabase.';
+  } finally {
+    refresh.disabled = false;
+  }
+}
+
+function renderReleaseEntry(parent, entry) {
+  const details = document.createElement('details');
+  const summary = document.createElement('summary');
+  const status = releaseStatuses[entry.outcome] ||
+    (entry.submittedAt ? 'Upload attempted · outcome unknown' : 'Form opened · outcome unconfirmed');
+  summary.textContent = [entry.title, entry.artist, status].filter(Boolean).join(' · ');
+  details.append(summary);
+  const time = document.createElement('p');
+  time.textContent = entry.fileName + ' · ' + (entry.submittedAt ? 'Upload attempted ' : 'Form opened ') +
+    new Date(entry.submittedAt || entry.openedAt).toLocaleString();
+  details.append(time);
+  const form = document.createElement('form');
+  const outcomeLabel = document.createElement('label');
+  outcomeLabel.textContent = 'Outcome after checking Mediabase ';
+  const outcome = document.createElement('select');
+  const choices = Object.entries(releaseStatuses).filter(([value]) => !entry.submittedAt || value !== 'NOT_SENT');
+  for (const [value, text] of [['', 'Choose outcome'], ...choices]) outcome.add(new Option(text, value));
+  outcome.value = entry.outcome || '';
+  outcome.required = true;
+  outcomeLabel.append(outcome);
+  const receiptLabel = document.createElement('label');
+  receiptLabel.textContent = 'Confirmation reference (optional) ';
+  const receipt = document.createElement('input');
+  receipt.value = entry.confirmation || '';
+  receipt.maxLength = 240;
+  receiptLabel.append(receipt);
+  const save = document.createElement('button');
+  save.textContent = 'Save outcome';
+  form.append(outcomeLabel, receiptLabel, save);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    updateReleaseHistory({id: entry.id, outcome: outcome.value, confirmation: receipt.value});
+  });
+  details.append(form);
+  parent.append(details);
+}
+
+releaseHistory.addEventListener('toggle', () => updateReleaseHistory());
+$('refresh-releases').onclick = () => updateReleaseHistory();
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !$('release-history-entries').querySelector('details[open]')) updateReleaseHistory();
+});
+
 window.AudioFormFlow.connect({
   isBusy: () => busy || selecting,
   setBusy: value => { busy = value; controls(); },

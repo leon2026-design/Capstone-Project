@@ -4,6 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Music Operations Suite</title>
+  <script>
+    const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+    let themePreference;
+    try { themePreference = localStorage.getItem('mos-console-theme'); } catch {}
+    function applyTheme() {
+      const dark = themePreference === 'dark' || (themePreference !== 'light' && systemTheme.matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      const toggle = document.getElementById('dark-mode');
+      if (toggle) toggle.checked = dark;
+    }
+    applyTheme();
+    systemTheme.addEventListener('change', applyTheme);
+  </script>
   <?!= mosView_('ConsoleStyles') ?>
 </head>
 <body data-initial="<?= initialView ?>" data-console="<?= consoleUrl ?>">
@@ -18,6 +31,7 @@
 <aside>
   <div class="brand">
     <div><strong>MOS</strong><span>Music Operations Suite</span></div>
+    <label class="theme-toggle"><input id="dark-mode" type="checkbox"> Dark mode</label>
     <button id="menu" aria-expanded="false" aria-controls="navigation">Menu</button>
   </div>
   <nav id="navigation" aria-label="Main">
@@ -32,6 +46,12 @@
 </aside>
 <script>
   const el = id => document.getElementById(id);
+  applyTheme();
+  el('dark-mode').addEventListener('change', event => {
+    themePreference = event.currentTarget.checked ? 'dark' : 'light';
+    try { localStorage.setItem('mos-console-theme', themePreference); } catch {}
+    applyTheme();
+  });
   const visible = id => !el(id).hidden && !document.hidden;
   function append(parent, tag, value, className = '') {
     const node = document.createElement(tag);

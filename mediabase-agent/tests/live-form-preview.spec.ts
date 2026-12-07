@@ -231,7 +231,9 @@ for (const liveRelease of [false, true]) test(liveRelease ? 'operator can submit
   const path = info.outputPath('fiction.mp3');
   await fs.mkdir(info.outputDir, { recursive: true });
   await fs.writeFile(path, bytes);
-  const audio: LivePreviewAudio = { path, recordingYear: '2026', remove: () => fs.unlink(path) };
+  const attempts: string[] = [];
+  const audio: LivePreviewAudio = { path, recordingYear: '2026', remove: () => fs.unlink(path),
+    submitted: timestamp => attempts.push(timestamp) };
   const p = plan();
   p.upload = { fileName: 'fiction.mp3', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   try {
@@ -245,6 +247,7 @@ for (const liveRelease of [false, true]) test(liveRelease ? 'operator can submit
       });
       await page.getByRole('button', { name: 'Submit' }).click();
       await expect(page.locator('body')).toHaveText('Fixture receipt');
+      expect(attempts).toHaveLength(1);
       // Chromium omits file bytes from intercepted network diagnostics. The file control hash was verified before submit.
       expect(Buffer.from(sent!).toString()).toContain('filename="fiction.mp3"');
       expect(Buffer.from(sent!).includes(Buffer.from(record.isrc))).toBe(true);
@@ -272,6 +275,7 @@ test('UI attaches verified audio only after confirmation and hides live preview 
     async open(_plan, audio, _original, liveRelease) {
       expect(audio).toBeDefined();
       opened.push(await fs.readFile(audio!.path));
+      if (liveRelease) audio!.submitted?.('2026-12-04T18:00:00.000Z');
       await audio!.remove();
       return { status: liveRelease ? 'LIVE_FORM_READY_FOR_OPERATOR' : 'LIVE_AUDIO_PREVIEW_VERIFIED', textFieldsChecked: 17, radioGroupsChecked: 5,
         audioFilesAttached: 1, audioHashVerified: true, readyForSubmission: false };
@@ -317,6 +321,18 @@ test('UI attaches verified audio only after confirmation and hides live preview 
     await page.getByRole('button', {name:'Back to recording', exact:true}).click();
     await form.locator('[name=title]').fill('Edited again');
     await expect(page.locator('#live-preview-options')).toBeHidden();
+    await page.locator('#mos-audio-nav').click();
+    await page.getByText('Submission history', {exact: true}).click();
+    await page.getByText(/Upload attempted · outcome unknown/).click();
+    await page.getByLabel('Outcome after checking Mediabase').selectOption('CONFIRMED');
+    await page.getByLabel('Confirmation reference').fill('Fixture receipt 123');
+    await page.getByRole('button', {name: 'Save outcome'}).click();
+    const recordedOutcome = page.locator('#release-history-entries summary').filter({hasText: 'Confirmed by operator'});
+    await expect(recordedOutcome).toBeVisible();
+    await page.reload();
+    await page.getByText('Submission history', {exact: true}).click();
+    await recordedOutcome.click();
+    await expect(page.getByLabel('Confirmation reference')).toHaveValue('Fixture receipt 123');
   } finally { await app.close(); }
 });
 

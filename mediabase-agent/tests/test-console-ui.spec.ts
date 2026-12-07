@@ -8,6 +8,18 @@ async function openView(page: import('@playwright/test').Page, view: string) {
   await page.goto('http://localhost/console');
 }
 
+test('dark mode follows the system until the operator saves a preference', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openView(page, 'overview');
+  const toggle = page.getByRole('checkbox', { name: 'Dark mode' });
+  await expect(toggle).toBeChecked();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark');
+  await toggle.uncheck();
+  await page.reload();
+  await expect(toggle).not.toBeChecked();
+  await expect(page.locator('html')).toHaveCSS('color-scheme', 'light');
+});
+
 async function consolePage(page: import('@playwright/test').Page, ready: boolean, document = false, paused = false) {
   await page.addInitScript(({ready,document,paused})=>{
     (window as any).testCalls=[];
@@ -32,6 +44,9 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
         if(key==='mosAdvanceDocumentTest')run=run.reviewEachBatch?{...run,state:'PAUSED',contactsResearched:5,code:'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING'}:{...run,state:'COMPLETE',phase:'COMPLETE',contactsImported:11,eligibleContacts:11,contactsResearched:11,imported:true,archived:true,usage:{requests:12,estimatedUsd:null,unknownUsageRequests:0}};
         const data=key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
           key==='mosGetSetupStatus'?{configuration:{ready:true,checks:[]},workflows:[]}:
+          key==='mosGetContactReviewQueue'?{canEdit:true,total:1,cards:[{name:'Fixture DJ',campaign:'Fixture campaign',candidates:[
+            {id:'fixture',platform:'SoundCloud',status:'PENDING_REVIEW',source:'https://example.test/profile',
+              evidence:[{type:'Bio',value:'Fixture alias',status:'Confirmed'}]}]}]}:
           key==='mosGetTestDashboard'?{ready,workerOnline:ready,jobs:[]}:
           key==='mosGetPickupStatus'?{enabled:true,queuedCount:3,storage:{contactsCells:1200,extractionCells:950,
             extractionMs:6200,researchMs:null,archive:{mode:'preview',count:2}}}:
@@ -44,6 +59,18 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
   await openView(page, 'overview');
   await page.getByRole('button', {name: 'Open reports'}).click();
 }
+test('contact cards show evidence and save a decision with the operator note', async ({page}) => {
+  await consolePage(page, true);
+  await page.getByText('Contact review', {exact: true}).click();
+  await expect(page.getByRole('heading', {name: 'Fixture DJ'})).toBeVisible();
+  await page.getByText('SoundCloud · Awaiting review', {exact:true}).click();
+  await expect(page.getByText('Bio · Fixture alias · Confirmed')).toBeVisible();
+  await page.getByLabel('Decision note').fill('Confirmed the alias.');
+  await page.getByRole('button', {name: 'Approve', exact:true}).click();
+  await expect.poll(() => page.evaluate(() => (window as any).testCalls.find(
+    (call: {method:string}) => call.method === 'mosReviewContactCandidate')?.args
+  )).toEqual(['fixture', 'APPROVE', 'Confirmed the alias.']);
+});
 test('report pickup shows the waiting count',async({page})=>{
   await consolePage(page,true);
   await expect(page.locator('#pickup-queue')).toHaveText('3 reports waiting');

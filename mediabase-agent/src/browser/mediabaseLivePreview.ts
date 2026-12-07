@@ -23,7 +23,12 @@ export type LivePreviewResult = {
   readyForSubmission: boolean;
 } & ({ status: "LIVE_TEXT_PREVIEW_VERIFIED"; audioFilesAttached: 0 } |
   { status: "LIVE_AUDIO_PREVIEW_VERIFIED" | "LIVE_FORM_READY_FOR_OPERATOR"; audioFilesAttached: 1; audioHashVerified: true });
-export type LivePreviewAudio = { path: string; recordingYear: string | null; remove(): Promise<void> };
+export type LivePreviewAudio = {
+  path: string;
+  recordingYear: string | null;
+  remove(): Promise<void>;
+  submitted?(timestamp: string): void;
+};
 export interface LiveFormPreview {
   open(plan: ExpectedFormState, audio?: LivePreviewAudio, nativeLayout?: boolean, liveRelease?: boolean): Promise<LivePreviewResult>;
   close(): Promise<void>;
@@ -276,6 +281,14 @@ export function createLiveFormPreview(
         }
         const result = await fillLiveTextPreview(page, plan, nativeLayout, liveRelease);
         if (audio) {
+          if (liveRelease) {
+            const endpoint = MEDIABASE_INSPECTION_URL.toLowerCase();
+            page.on("request", request => {
+              if (request.method() === "POST" && request.url().toLowerCase() === endpoint) {
+                audio.submitted?.(new Date().toISOString());
+              }
+            });
+          }
           await attachLiveAudio(page, plan.upload!, audio, liveRelease);
           const current = browser;
           page.once("close", () => { if (browser === current) void close().catch(() => undefined); });

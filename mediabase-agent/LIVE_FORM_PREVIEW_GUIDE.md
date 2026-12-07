@@ -37,7 +37,10 @@ the website access to the reviewed details and file. Inspect the fields and
 select **Submit** on Mediabase when ready. Keep the window open through the
 upload and save the site's response. If the response is unclear, check the
 submission with Mediabase before sending the recording again. Close the window
-before opening another recording. MOS currently records no submission receipt.
+before opening another recording. Under **Submission history** in Audio Intake,
+check the attempt time and record the outcome and any confirmation reference
+after checking Mediabase. An upload attempt alone leaves the outcome unknown.
+The history stays on this computer.
 
 ## Preview without sending
 

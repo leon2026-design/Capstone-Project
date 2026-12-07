@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { promises as fs, createWriteStream } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve, extname, dirname, basename } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { createLiveFormPreview, type LiveFormPreview, type LivePreviewAudio } from "./mediabaseLivePreview";
 import { compareFormState, type ExpectedFormState, type ObservedFormState } from "../submission/formPreflight";
 import { validateAudioFormReview, type AudioFormReview } from "../audio/audioFormPreparation";
+import { createReleaseHistory, type ReleaseOutcome } from "./releaseHistory";
 
 const { safeEnv } = require("../../../scripts/test-suite.cjs") as {
   safeEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
@@ -115,6 +116,7 @@ export async function startAudioIntake(options: {
   mbRoot?: string;
   tempRoot?: string;
   livePreview?: LiveFormPreview;
+  historyPath?: string;
 } = {}) {
   const mbRoot = options.mbRoot ?? resolve(__dirname, "../..");
   const assets = join(mbRoot, "web/audio-intake");
@@ -132,6 +134,9 @@ export async function startAudioIntake(options: {
     temporaryDirectories.delete(directory);
   };
   let closing = false;
+  const releaseHistory = createReleaseHistory(options.historyPath ?? (options.port === 0
+    ? join(tmpdir(), 'mos-test-release-history-' + token + '.json')
+    : join(process.env.LOCALAPPDATA || join(homedir(), ".mos"), "MOS", "mediabase-history.json")));
   const livePreview = options.livePreview ??
     (process.env.MEDIABASE_LIVE_FORM_PREVIEW === "true" ? createLiveFormPreview() : undefined);
   let liveBusy = false, latestPreparedId = "";
@@ -206,6 +211,30 @@ export async function startAudioIntake(options: {
       return;
     }
 
+    if (path === "/api/release-history") {
+      if (req.headers["x-intake-token"] !== token || req.headers["sec-fetch-site"] === "cross-site") {
+        return json(res, 403, { error: "SESSION_REQUIRED" });
+      }
+      try {
+        if (req.method === "POST" && caller === origin) {
+          let payload = "";
+          for await (const chunk of req) {
+            payload += chunk;
+            if (payload.length > 4096) return json(res, 413, { error: "REQUEST_TOO_LARGE" });
+          }
+          const { id, outcome, confirmation } = JSON.parse(payload);
+          if (typeof id !== "string" || !["CONFIRMED", "REJECTED", "NOT_SENT"].includes(outcome) ||
+              typeof confirmation !== "string" || confirmation.length > 240) {
+            return json(res, 400, { error: "INVALID_RELEASE_OUTCOME" });
+          }
+          await releaseHistory.resolve(id, outcome as ReleaseOutcome, confirmation.trim());
+        } else if (req.method !== "GET") return json(res, 405, { error: "METHOD_NOT_ALLOWED" });
+        return json(res, 200, { entries: await releaseHistory.list() });
+      } catch {
+        return json(res, 422, { error: "RELEASE_HISTORY_UNAVAILABLE" });
+      }
+    }
+
     if (req.method === "POST" && (path === "/api/live-form-preview" || path === "/api/live-release")) {
       if (req.headers.origin !== origin || req.headers["x-intake-token"] !== token ||
           req.headers["sec-fetch-site"] === "cross-site") {
@@ -218,6 +247,7 @@ export async function startAudioIntake(options: {
       liveBusy = true;
       let audio: LivePreviewAudio | undefined;
       let opened = false;
+      let historyId: string | undefined;
       try {
         if (req.headers["content-type"] === "application/octet-stream") {
           const id = req.headers["x-live-preview-id"];
@@ -250,6 +280,17 @@ export async function startAudioIntake(options: {
             return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
           }
           const original = req.headers["x-mediabase-layout"] === "original";
+          if (liveRelease) {
+            const attemptId = randomBytes(16).toString("hex");
+            await releaseHistory.open({ id: attemptId, fileName: name, artist: saved.plan.text.artist ?? "",
+              title: saved.plan.text.title ?? "", openedAt: new Date().toISOString() });
+            historyId = attemptId;
+            audio.submitted = timestamp => {
+              void releaseHistory.attempted(attemptId, timestamp).catch(() => {
+                console.error("Could not log the Mediabase upload attempt.");
+              });
+            };
+          }
           const result = await livePreview.open(structuredClone(saved.plan), audio, original, liveRelease);
           if (result.status !== (liveRelease ? "LIVE_FORM_READY_FOR_OPERATOR" : "LIVE_AUDIO_PREVIEW_VERIFIED")) throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
           opened = true;
@@ -279,7 +320,10 @@ export async function startAudioIntake(options: {
           ? code : "LIVE_PREVIEW_FAILED" });
       } finally {
         liveBusy = false;
-        if (!opened) await audio?.remove();
+        if (!opened) {
+          if (historyId) await releaseHistory.discard(historyId).catch(() => undefined);
+          await audio?.remove();
+        }
       }
     }
 

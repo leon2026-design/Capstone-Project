@@ -43,6 +43,12 @@ function main() {
   for (const name of consoleFiles) staged.set(name, fs.readFileSync(path.join(root, 'test-console', name)));
   if (!manifest.oauthScopes.includes(scope + 'script.scriptapp')) {
     manifest.oauthScopes.push(scope + 'script.scriptapp');
+  }
+  if (!manifest.oauthScopes.includes(scope + 'userinfo.email')) {
+    manifest.oauthScopes.push(scope + 'userinfo.email');
+  }
+  const currentManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (manifest.oauthScopes.length !== currentManifest.oauthScopes.length) {
     staged.set('appsscript.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));
   }
   const changes = [];

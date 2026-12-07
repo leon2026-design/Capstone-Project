@@ -38,6 +38,24 @@ function configure(t) {
   Object.assign(t.properties, bindings);
   t.properties.MOS_APPROVED_DEV_RESOURCES = JSON.stringify(bindings);
 }
+test('contact review rejects anonymous callers and denies decisions to viewers', () => {
+  const t = fixture();
+  configure(t);
+  let email = '';
+  let permission = 'NONE';
+  t.c.Session = {getActiveUser: () => ({getEmail: () => email})};
+  t.c.DriveApp.getFileById = id => ({isTrashed: () => false, getId: () => id,
+    getAccess: () => permission});
+  assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_ACCESS_REQUIRED/);
+  email = 'reviewer@example.test';
+  assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_ACCESS_REQUIRED/);
+  permission = 'VIEW';
+  assert.equal(t.c.mosContactReviewer_(false).canEdit, false);
+  assert.throws(() => t.c.mosReviewContactCandidate('candidate', 'APPROVE', 'Note'), /CONTACT_REVIEW_ACCESS_REQUIRED/);
+  permission = 'EDIT';
+  t.c.djEnrichmentReview = (_ss, id, decision, reviewer, note) => ({id, decision, reviewer, note});
+  assert.equal(t.c.mosReviewContactCandidate('candidate', 'APPROVE', 'Verified').reviewer, email);
+});
 test('initializer requires explicit matching script anchor and never writes otherwise', () => {
   const t = fixture();
   assert.equal(t.c.mosInitializeDev().ok, false);

@@ -14,6 +14,7 @@
       <progress id="document-progress" aria-labelledby="progress-label"></progress>
       <dl id="metrics"></dl>
       <p id="run-note"></p>
+      <p id="run-updated"></p>
     </div>
     <p id="manual-input" hidden>Place one PDF in MOS DEV Input. Start imports and archives it, then researches eligible contacts. Candidates require human review.</p>
     <p id="paid" class="notice" hidden>Extraction and research are paid with <strong>no dollar cap</strong>.
@@ -24,8 +25,17 @@
       <button id="document-pause" hidden>Pause</button>
       <button id="document-resume" class="primary" hidden>Resume</button>
       <button id="document-cancel" class="danger" hidden>Cancel report</button>
+      <button id="review-contacts" class="primary" hidden>Review contacts</button>
     </div>
   </div>
+  <details class="panel" id="contact-review">
+    <summary>Contact review</summary>
+    <div class="row">
+      <p id="contact-status" role="status"></p>
+      <button id="contact-refresh">Refresh contacts</button>
+    </div>
+    <div id="contact-cards" class="contact-cards"></div>
+  </details>
   <div class="panel">
     <div class="row">
       <div class="actions"><h2>Daily pickup</h2><span class="tag" id="schedule">Checking…</span></div>
@@ -79,7 +89,7 @@ const reports = (() => {
     PAUSE_REQUESTED_WAITING_FOR_BATCH: 'Pausing after this batch.',
     PAUSED_BY_USER: 'Paused. Resume when ready.',
     BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING: 'Review this batch before continuing.',
-    RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED: 'Review the candidates in the contacts spreadsheet.',
+    RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED: 'Review the suggested matches before using them.',
     INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME: 'A batch was interrupted. Check usage before resuming.',
     NO_PROGRESS_REVIEW_REQUIRED: 'Check research progress and usage before resuming.',
     SHEET_CAPACITY_FAILED: 'Check workbook capacity and permissions, then resume.',
@@ -128,7 +138,9 @@ const reports = (() => {
       button.hidden = !available[action];
       button.disabled = acting || button.hidden;
     });
-    el('run-actions').hidden = !actions.some(action => available[action]);
+    const reviewContacts = ready && (run?.candidates > 0 || run?.code === 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED');
+    el('review-contacts').hidden = !reviewContacts;
+    el('run-actions').hidden = !reviewContacts && !actions.some(action => available[action]);
     el('manual-input').hidden = !available.start;
     el('paid').hidden = !available.start && !(active && (!run.scheduled || canResume));
     el('batch-review').hidden = !review || run?.code === 'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING';
@@ -155,6 +167,9 @@ const reports = (() => {
     el('report-state').textContent = state[0].toUpperCase() + state.slice(1);
     el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' ? 'warning' : '');
     if (!run) return;
+    const updated = Date.parse(run.progressAt || run.updatedAt);
+    el('run-updated').textContent = Number.isFinite(updated)
+      ? (run.progressAt ? 'Last progress ' : 'Last update ') + new Date(updated).toLocaleString() : '';
     const extracting = run.phase === 'EXTRACTION';
     const total = extracting ? run.sectionsTotal : run.eligibleContacts;
     const done = extracting ? run.sectionsDone : run.contactsResearched;
@@ -263,6 +278,99 @@ const reports = (() => {
   }
   for (const action of actions) el('document-' + action).onclick = () => control(action);
   el('report-refresh').onclick = () => status(true);
+
+  function contactLink(parent, url, label) {
+    try {
+      const target = new URL(url);
+      if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) return;
+      const link = append(parent, 'a', label);
+      link.href = target.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    } catch {}
+  }
+
+  let contactBusy = false;
+  function showCandidate(card, candidate, canEdit) {
+    const detail = append(card, 'details', '');
+    const title = [candidate.platform, candidate.value, candidate.status === 'CONFLICTING' ? 'Conflicting' : 'Awaiting review'];
+    append(detail, 'summary', title.filter(Boolean).join(' · '));
+    const links = append(detail, 'div', '', 'actions');
+    contactLink(links, candidate.url, 'Candidate link');
+    contactLink(links, candidate.source, 'Source');
+    for (const evidence of candidate.evidence) {
+      const item = append(detail, 'p', [evidence.type, evidence.value, evidence.status].filter(Boolean).join(' · '));
+      if (evidence.url) {
+        item.append(' ');
+        contactLink(item, evidence.url, 'Source');
+      }
+    }
+    if (!canEdit) return;
+    const label = append(detail, 'label', 'Decision note');
+    const note = append(label, 'textarea', '', 'contact-review-note');
+    note.required = true;
+    note.maxLength = 500;
+    const buttons = append(detail, 'div', '', 'actions');
+    const actions = [['Reject', 'REJECT'], ['Needs research', 'NEEDS_RESEARCH']];
+    if (candidate.status !== 'CONFLICTING') actions.unshift(['Approve', 'APPROVE']);
+    for (const [text, decision] of actions) {
+      append(buttons, 'button', text).onclick = async () => {
+        if (contactBusy || !note.reportValidity()) return;
+        if (!note.value.trim()) {
+          note.focus();
+          el('contact-status').textContent = 'Enter a decision note first.';
+          return;
+        }
+        contactBusy = true;
+        const restore = loading(el('contact-refresh'), 'Saving…');
+        try {
+          await rpc(server => server.mosReviewContactCandidate(candidate.id, decision, note.value));
+        } catch {
+          el('contact-status').textContent = 'Decision could not be confirmed. Refresh the queue before retrying.';
+          return;
+        } finally {
+          restore();
+          contactBusy = false;
+        }
+        await loadContacts();
+        status(true);
+      };
+    }
+  }
+
+  async function loadContacts() {
+    if (contactBusy || !el('contact-review').open) return;
+    contactBusy = true;
+    const restore = loading(el('contact-refresh'), 'Loading…');
+    const cards = el('contact-cards');
+    cards.replaceChildren();
+    const status = el('contact-status');
+    status.textContent = 'Checking contacts sheet access…';
+    try {
+      const data = await rpc(server => server.mosGetContactReviewQueue());
+      status.textContent = !data.total ? 'No contacts awaiting review.' :
+        'Showing ' + data.cards.length + ' of ' + data.total + ' contacts awaiting review.' +
+        (data.canEdit ? '' : ' Editing requires access to edit the contacts sheet.');
+      for (const group of data.cards) {
+        const card = append(cards, 'article', '', 'panel');
+        append(card, 'h3', group.name);
+        if (group.campaign) append(card, 'p', 'Report campaign · ' + group.campaign);
+        for (const candidate of group.candidates) showCandidate(card, candidate, data.canEdit);
+        if (group.remaining) append(card, 'p', group.remaining + ' more suggestions will appear as you review these.');
+      }
+    } catch {
+      status.textContent = 'Contact review is unavailable. Sign in with an account that has direct access to the contacts sheet.';
+    } finally {
+      restore();
+      contactBusy = false;
+    }
+  }
+  el('contact-review').addEventListener('toggle', loadContacts);
+  el('contact-refresh').onclick = loadContacts;
+  el('review-contacts').onclick = () => {
+    el('contact-review').open = true;
+    el('contact-review').querySelector('summary').focus();
+  };
 
   function renderStorage(storage) {
     el('storage').hidden = !storage;

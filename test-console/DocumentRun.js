@@ -208,7 +208,8 @@ function mosDocumentSnapshot_(ctx, s) {
       .filter(row => x.ids.includes(row[2]) && row[12] === 'PENDING_REVIEW').length;
   }
   return {schemaVersion: 'document-run/1', ready: true, run: {runId: s.runId, documentName: s.documentName, state: s.state, phase: s.phase,
-    code: s.code || '', scheduled: !!s.scheduled, reviewEachBatch: !!s.reviewEachBatch, busy: !!s.lease && s.lease.expiresAt > Date.now(), updatedAt: s.updatedAt,
+    code: s.code || '', scheduled: !!s.scheduled, reviewEachBatch: !!s.reviewEachBatch, busy: !!s.lease && s.lease.expiresAt > Date.now(),
+    updatedAt: s.updatedAt, progressAt: s.progressAt,
     contactsImported: x.ids.length, eligibleContacts: x.eligible.length, excludedContacts: x.ids.length - x.eligible.length,
     contactsResearched: x.completed.length, platformJobs: x.jobs.length, sectionsDone: x.sectionsDone, sectionsTotal: x.sectionsTotal,
     imported: x.imported, archived: x.imported && mosDocumentIsArchived_(ctx, s.documentId),
@@ -363,6 +364,11 @@ function mosAdvanceDocument_(runId, pickupId) {
       mosDocumentRequire_(s?.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');
       if (s.state === 'CANCELLED') { s.lease = null; mosDocumentSave_(s); return; }
       const x = mosDocumentProgress_(ctx, s);
+      if (x.sectionsDone > (s.progressSections || 0) || x.completed.length > (s.progressContacts || 0)) {
+        s.progressAt = new Date().toISOString();
+        s.progressSections = x.sectionsDone;
+        s.progressContacts = x.completed.length;
+      }
       if (s.phase === 'EXTRACTION' && x.imported) {
         mosDocumentInput_(ctx, s.documentId, true, s.scheduled);
         const checkpoint = JSON.parse(ctx.p['MA_REPORT_' + s.documentId] || 'null');
