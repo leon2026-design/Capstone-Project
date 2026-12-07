@@ -26,17 +26,33 @@ function render() {
   for (const row of rows) {
     const tr = document.createElement('tr');
     const m = row.result?.metadata;
-    const values = [
-      row.relativePath, m?.format, m?.artist, m?.title,
-      m?.embeddedVersion || (
-        m?.titleVersionHint ? m.titleVersionHint + ' (title hint)' : null
-      ),
-      m?.isrc, row.result?.status
-    ];
+    const values = [row.relativePath, row.result?.status];
 
-    for (const value of values) {
+    for (const [index, value] of values.entries()) {
       const td = document.createElement('td');
-      td.textContent = value ?? '—';
+      const text = document.createElement(index === 0 ? 'strong' : 'span');
+      text.textContent = value ?? '—';
+
+      if (index === 1) {
+        text.className = 'status-chip';
+        text.dataset.status = String(value || '');
+      }
+
+      td.append(text);
+
+      if (index === 0) {
+        const metadata = document.createElement('small');
+        metadata.textContent = [
+          m?.format, m?.artist, m?.title,
+          m?.embeddedVersion || (
+            m?.titleVersionHint ? m.titleVersionHint + ' (title hint)' : ''
+          ),
+          m?.isrc
+        ].filter(Boolean).join(' · ') ||
+          'Metadata unavailable — review findings';
+        td.append(metadata);
+      }
+
       tr.append(td);
     }
 
@@ -365,6 +381,12 @@ $('csv').addEventListener('click', () => {
 
 
 
+// Keep the console return marker and history entry intact when skipping the sidebar.
+document.querySelector('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  $('back-to-console').focus();
+});
+
 // Return through the same browser tab used by the console link.
 $('back-to-console').addEventListener('click', () => {
   const status = $('navigation-status');
@@ -377,7 +399,7 @@ $('back-to-console').addEventListener('click', () => {
 
   if (location.hash !== '#from-console' || history.length < 2) {
     status.textContent =
-      'Open this page using Open real audio intake in the console first, so Back can return to that page.';
+      'To use this arrow, open Mediabase from the MOS console in the same tab.';
     return;
   }
 

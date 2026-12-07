@@ -8,22 +8,37 @@
 <script src="/form-fields.js" defer></script><script src="/form-flow.js" defer></script><script src="/review.js" defer></script><script src="/app.js" defer></script>
 </head>
 <body data-session="__INTAKE_TOKEN__" data-max-bytes="__MAX_FILE_BYTES__">
-<header>
+<a class="skip-link" href="#main-content">Skip to content</a>
+<aside class="mos-rail" aria-label="MOS navigation">
+<div class="mos-brand"><strong>MOS</strong><span>Music Operations Suite</span></div>
+<nav aria-label="Local Mediabase">
+<button type="button" id="mos-audio-nav" aria-current="page">Mediabase</button>
+</nav>
+<p class="rail-caption">Local audio helper</p>
+</aside>
+<main id="main-content" class="mos-local-shell">
+<button id="back-to-console" type="button">
+  <svg aria-hidden="true" width="16" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+    <path d="M20 12H5m6-6-6 6 6 6"/>
+  </svg>
+  Back to Overview
+</button>
+<p id="navigation-status" role="status"></p>
+<header id="intake-heading">
 <p class="eyebrow">Music Operations Suite · Local development</p>
-<h1>Audio / Mediabase</h1>
+<h1 tabindex="-1">Audio intake</h1>
 <p>Inspect actual MP3 and WAV files, including nested folders.</p>
 
-<p><button id="back-to-console" type="button">Back to console</button></p>
-<p id="navigation-status" role="status"></p>
+
 </header>
 
-<section class="notice">
+<section class="notice intake-only"><details><summary>Local processing and connection help</summary>
 <strong>Local compatibility check</strong>
-<p>Original files are read through your browser and never written. Selected audio is sent only to this computer's local processor. Temporary copies are checked and deleted. Audio is never uploaded to Google, Dropbox, an AI provider or Mediabase. An optional text preview loads the public Mediabase form in a separate locked browser; reviewed values are filled only after its networking is blocked.</p>
+<p>Original files are read through your browser and never written. Selected audio is sent only to this computer's local processor. Temporary copies are checked and deleted. Audio is never uploaded to Google, Dropbox, an AI provider or Mediabase. The optional live preview selects the reviewed audio locally in a locked browser. Networking is blocked before filling; upload and submission remain disabled.</p>
 <p>A passing result means the existing-tag technical roundtrip passed. The review step can use confirmed values to fill a local mock form. It never submits, certifies Tag Editor compatibility, or establishes production readiness.</p>
-</section>
+</details></section>
 
-<section aria-label="Submitter setup">
+<section class="intake-only" aria-label="Submitter setup">
 <details id="submitter-setup">
 <summary>Submitter setup</summary>
 <p>Save defaults in this browser for future recording reviews. You can edit them for each recording.</p>
@@ -45,7 +60,7 @@
 </details>
 </section>
 
-<section id="selection">
+<section id="selection" class="intake-only">
 <h2>Select audio</h2>
 <p>Choose files or a folder, or drop them below. Nested MP3/WAV files are included. Up to 1,000 files and 8 GiB per session; individual files over 256 MiB are marked blocked.</p>
 <div class="controls">
@@ -53,7 +68,7 @@
 <label class="picker">Choose files<input id="files" type="file" accept=".mp3,.wav,.wave" multiple></label>
 </div>
 <div id="drop" tabindex="0" role="button" aria-label="Drop audio files or folders here, or press Enter to choose a folder">
-Drop files or a folder here
+<strong>Drop nested MP3 or WAV files and folders here</strong><span>Or use Choose files / Choose folder above.</span>
 </div>
 <p id="selection-summary" role="status">No files selected.</p>
 <button id="inspect" disabled>Inspect selected audio</button>
@@ -61,13 +76,12 @@ Drop files or a folder here
 <p id="progress" role="status" aria-live="polite">No inspection started.</p>
 </section>
 
-<section>
-<h2>Review summary</h2>
+<section class="intake-only"><details><summary>Information checks</summary>
 <div id="review-summary" aria-live="polite">
 Inspect selected audio to see review suggestions.
-</div>
+</div></details>
 </section>
-<section><h2>File results</h2>
+<section class="intake-only"><h2>File results</h2>
 <p id="summary">No results yet.</p>
 <div class="controls">
 <button id="json" disabled>Download JSON report</button>
@@ -76,8 +90,7 @@ Inspect selected audio to see review suggestions.
 <div class="tablewrap">
 <table>
 <thead><tr>
-<th>Relative file</th><th>Format</th><th>Artist</th><th>Title</th>
-<th>Version / mix</th><th>ISRC</th><th>Status</th><th>Details</th><th>Next step</th>
+<th>File &amp; recording</th><th>Status</th><th>Findings</th><th>Action</th>
 </tr></thead>
 <tbody id="rows"></tbody>
 </table>
@@ -89,5 +102,6 @@ Inspect selected audio to see review suggestions.
 <p>Embedded metadata is evidence for review, not automatically authoritative. A title-derived version is only a hint. Missing, conflicting or unsupported tags remain visible.</p>
 <p>Reports contain file names and metadata. Store and share them privately. Audio copies are deleted; reports stay in this page until you download them or close it.</p>
 </footer>
+</main>
 </body>
 </html>

@@ -78,6 +78,8 @@
 
   function resetPreview() {
     prepared = null;
+    document.getElementById('verification-summary')?.remove();
+    if (document.body.dataset.screen === 'prepared') setScreen('review');
     if (livePanel) livePanel.hidden = true;
     if (liveConfirm) liveConfirm.checked = false;
     if (frame) {
@@ -95,6 +97,7 @@
     active = null;
     resetPreview();
     if (panel) panel.hidden = true;
+    setScreen('intake');
   }
 
   function refreshControls() {
@@ -143,16 +146,115 @@
     return label;
   }
 
+  function setScreen(screen) {
+    document.body.dataset.screen = screen;
+    const title = document.getElementById('form-workflow-title');
+
+    if (title) {
+      title.textContent = screen === 'prepared'
+        ? 'Prepared form' : 'Review recording';
+    }
+
+    const target = screen === 'intake'
+      ? document.querySelector('h1') : title;
+
+    if (target) {
+      target.tabIndex = -1;
+      target.focus();
+    }
+
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
+  function layoutReview() {
+    const core = document.createElement('div');
+    core.className = 'review-fields';
+    const inputs = form.querySelector('.review-fields');
+
+    const groups = [
+      ['Recording details', [
+        'artist', 'title', 'version', 'isrc', 'officialReleaseDate'
+      ]],
+      ['Submitter details', [
+        'submitterName', 'email', 'company', 'phone', 'reviewerName', 'label'
+      ]],
+      ['Additional metadata', [
+        'featuredArtist', 'albumTitle', 'albumUPC', 'albumReleaseDate',
+        'artistWebsite', 'comments', 'hideUntil'
+      ]]
+    ];
+
+    for (const [title, names] of groups) {
+      const group = add(core, 'section');
+      group.className = 'review-card';
+      add(group, 'h3', title);
+
+      const grid = add(group, 'div');
+      grid.className = 'review-fields';
+
+      for (const name of names) {
+        grid.append(get(name).parentElement);
+      }
+    }
+
+    inputs.replaceWith(core);
+  }
+
+  function preparedSummary() {
+    document.getElementById('verification-summary')?.remove();
+
+    const summary = document.createElement('section');
+    summary.id = 'verification-summary';
+    add(summary, 'h3', 'Verification summary');
+    const list = add(summary, 'dl');
+
+    for (const [label, value] of [
+      ['Reviewed artist', get('artist').value],
+      ['Exact title', get('title').value],
+      ['Version / mix', get('version').value],
+      ['ISRC', get('isrc').value],
+      ['Official release date', get('officialReleaseDate').value],
+      ['Selected file', active.relativePath],
+      ['File verification',
+        'Local form and attached audio hash independently checked']
+    ]) {
+      add(list, 'dt', label);
+      add(list, 'dd', value || 'Not provided');
+    }
+
+    panel.insertBefore(
+      summary, document.getElementById('prepared-heading')
+    );
+    setScreen('prepared');
+  }
+
   function openReview(row) {
     if (config.isBusy()) return;
     active = row;
     resetPreview();
     panel.replaceChildren();
     panel.hidden = false;
+    setScreen('review');
+
+    const back = add(panel, 'button', 'Return to audio intake');
+    back.type = 'button';
+    back.className = 'back-to-intake';
+    back.addEventListener('click', () => {
+      if (!config.isBusy()) setScreen('intake');
+    });
+
+    const edit = add(panel, 'button', 'Back to recording');
+    edit.type = 'button';
+    edit.className = 'back-to-recording';
+    edit.addEventListener('click', () => {
+      if (!config.isBusy()) setScreen('review');
+    });
 
     const m = row.result?.metadata || {};
-    const heading = add(panel, 'h2', '2. Review this recording');
+    const heading = add(panel, 'h2', 'Review recording');
     heading.id = 'form-workflow-title';
+    heading.tabIndex = -1;
+    heading.focus();
     add(panel, 'p', row.relativePath).className = 'selected-file-name';
     if (m.year) add(panel, 'p', 'Recording year from tags: ' + m.year);
     add(panel, 'p',
@@ -192,6 +294,8 @@
           : 'Not available from tags — enter a reviewed value if known.');
       }
     }
+
+    layoutReview();
 
     if (inspected.length > 1) {
       const group = add(form, 'details');
@@ -439,12 +543,14 @@
       }
 
       prepared = { ...result, verification: check };
+      preparedSummary();
       livePanel.hidden = false;
       frame.hidden = false;
       document.getElementById('prepared-heading').hidden = false;
       message.textContent =
         'Local form filled and independently checked, including the attached audio hash. Nothing submitted. Audio tags are unchanged; production readiness is not approved.';
-      frame.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.getElementById('form-workflow-title').focus();
+      window.scrollTo({ top: 0, behavior: 'instant' });
     } catch (error) {
       resetPreview();
       message.textContent = error.message || 'Local preparation failed.';
@@ -493,6 +599,10 @@
     config = options;
     panel = document.getElementById('form-workflow');
     connectSubmitterProfile();
+    document.body.dataset.screen = 'intake';
+    document.getElementById('mos-audio-nav').addEventListener('click', () => {
+      if (!config.isBusy()) setScreen('intake');
+    });
   }
 
   window.AudioFormFlow = {

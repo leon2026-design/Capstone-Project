@@ -159,6 +159,7 @@ test('browser displays the summary and downloads it in JSON', async ({ page }) =
       'Shared ISRC needs review'
     );
 
+    await page.getByText('Information checks', { exact: true }).click();
     await page.locator('#review-summary details')
       .first().locator('summary').click();
 

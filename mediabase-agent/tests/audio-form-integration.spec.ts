@@ -242,6 +242,7 @@ test('folder to reviewed form attaches the selected file, never submits and inva
   expect(errors).toEqual([]);
   expect(await fs.readFile(source)).toEqual(bytes);
 
+  await page.getByRole('button', { name: 'Back to recording', exact: true }).click();
   await form.locator('[name=title]').fill('Changed title');
   await expect(page.locator('#prepared-form')).toBeHidden();
   await expect(form.locator('[name=confirmMetadata]')).not.toBeChecked();
@@ -287,6 +288,7 @@ test('saved submitter defaults prefill a review after reload and can be cleared'
   await openReview();
   await expect(form.locator('[name=label]')).toHaveValue(defaults.label);
 
+  await page.getByRole('button', { name: 'Return to audio intake', exact: true }).click();
   await page.getByText('Submitter setup', { exact: true }).click();
   await setup.getByRole('button', { name: 'Clear saved defaults' }).click();
   await expect(setup.getByRole('status')).toContainText('Saved defaults cleared');
@@ -314,6 +316,13 @@ test('only explicit release dates prefill, including when recording date also ex
   await page.getByRole('button', { name: 'Inspect selected audio' }).click();
   await expect(page.locator('#progress')).toContainText('Complete: 2 of 2');
   for (const variant of variants) {
+    if (await page.getByRole('button', {
+      name: 'Return to audio intake', exact: true
+    }).isVisible()) {
+      await page.getByRole('button', {
+        name: 'Return to audio intake', exact: true
+      }).click();
+    }
     await page.getByRole('row').filter({ hasText: variant.filename })
       .getByRole('button', { name: 'Review & fill form', exact: true }).click();
     await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue(variant.expected);
@@ -322,6 +331,7 @@ test('only explicit release dates prefill, including when recording date also ex
   await page.getByText('Apply release date to album tracks').click();
   await page.getByLabel(variants[0].filename, {exact:true}).check();
   await page.getByRole('button', {name:'Apply date to checked tracks'}).click();
+  await page.getByRole('button', { name: 'Return to audio intake', exact: true }).click();
   await page.getByRole('row').filter({hasText:variants[0].filename}).getByRole('button',{name:'Review & fill form'}).click();
   await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue('2027-04-09');
 });
