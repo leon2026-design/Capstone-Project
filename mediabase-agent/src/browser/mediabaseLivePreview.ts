@@ -18,14 +18,14 @@ const RADIOS = {
 } as const;
 
 export type LivePreviewResult = {
-  status: "LIVE_TEXT_PREVIEW_VERIFIED";
   textFieldsChecked: number;
   radioGroupsChecked: number;
-  audioFilesAttached: 0;
   readyForSubmission: false;
-};
+} & ({ status: "LIVE_TEXT_PREVIEW_VERIFIED"; audioFilesAttached: 0 } |
+  { status: "LIVE_AUDIO_PREVIEW_VERIFIED"; audioFilesAttached: 1; audioHashVerified: true });
+export type LivePreviewAudio = { path: string; recordingYear: string | null; remove(): Promise<void> };
 export interface LiveFormPreview {
-  open(plan: ExpectedFormState): Promise<LivePreviewResult>;
+  open(plan: ExpectedFormState, audio?: LivePreviewAudio): Promise<LivePreviewResult>;
   close(): Promise<void>;
 }
 
@@ -108,8 +108,13 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState): 
       if (checked.length !== 1 || checked[0].value !== value) return "LIVE_RADIO_MISMATCH:" + name;
     }
     form.removeAttribute("action");
-    for (const input of form.querySelectorAll("input, textarea, select, button")) {
-      (input as HTMLInputElement).disabled = true;
+    form.addEventListener("submit", event => event.preventDefault(), true);
+    for (const input of elements) {
+      if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement ||
+          input instanceof HTMLSelectElement || input instanceof HTMLButtonElement) {
+        input.removeAttribute("formaction");
+        input.disabled = true;
+      }
     }
     for (const anchor of document.querySelectorAll("a")) anchor.removeAttribute("href");
     // Format the actual live form locally; retain its controls and reviewed values.
@@ -194,25 +199,52 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState): 
     radioGroupsChecked: Object.keys(radios).length, audioFilesAttached: 0, readyForSubmission: false };
 }
 
+async function attachLiveAudio(page: Page, expected: NonNullable<ExpectedFormState["upload"]>, audio: LivePreviewAudio) {
+  const input = page.locator('#app-frm-new-music-notification input[type="file"][name="AudioFile"]');
+  await input.setInputFiles(audio.path);
+  const observed = await input.evaluate(async (element: HTMLInputElement) => {
+    const file = element.files?.[0];
+    if (!element.disabled || element.files?.length !== 1 || !file) return null;
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
+    return { name: file.name, size: file.size, sha256: Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") };
+  });
+  if (!observed || observed.name !== expected.fileName || observed.size !== expected.size ||
+      observed.sha256 !== expected.sha256) throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
+  await page.locator("#live-preview-notice").evaluate((notice, { name, year }) => {
+    notice.textContent = "Reviewed form fields verified. Audio attached: " + name +
+      ". The file matches the locally checked audio and tags." + (year ? " Recording year: " + year + "." : "") +
+      " Submission is disabled. No audio was sent to Mediabase.";
+  }, { name: observed.name, year: audio.recordingYear });
+}
+
 /** Fresh script-disabled browser, existing GET-only guard, then all networking frozen. */
 export function createLiveFormPreview(
   launch: () => Promise<Browser> = () => chromium.launch({ headless: false, timeout: 15000, args: ["--window-size=1120,780"] })
 ): LiveFormPreview {
-  let browser: Browser | undefined, opening = false;
+  let browser: Browser | undefined, activeAudio: LivePreviewAudio | undefined, opening = false;
   let expiry: ReturnType<typeof setTimeout> | undefined;
-  async function close() {
+  let closing: Promise<void> | undefined;
+  function close() {
+    if (closing) return closing;
     clearTimeout(expiry);
     const previous = browser;
+    const audio = activeAudio;
     browser = undefined;
-    await previous?.close();
+    activeAudio = undefined;
+    closing = (async () => {
+      try { await previous?.close(); }
+      finally { await audio?.remove(); }
+    })().finally(() => { closing = undefined; });
+    return closing;
   }
   return {
     close,
-    async open(plan) {
+    async open(plan, audio) {
       if (opening) throw Error("LIVE_PREVIEW_BUSY");
       opening = true;
       try {
         await close();
+        activeAudio = audio;
         browser = await launch();
         const context = await browser.newContext({ viewport: null, javaScriptEnabled: false,
           serviceWorkers: "block", acceptDownloads: false });
@@ -223,10 +255,24 @@ export function createLiveFormPreview(
         if (!response?.ok() || page.url() !== MEDIABASE_INSPECTION_URL) throw Error("LIVE_FORM_UNAVAILABLE");
         // Registered last: blocks ALL subsequent requests, including GET navigation.
         await context.route("**/*", route => route.abort("blockedbyclient"));
+        if (audio) {
+          const validUploadForm = await page.locator("#app-frm-new-music-notification").evaluate(element =>
+            element instanceof HTMLFormElement && element.method === "post" &&
+            element.enctype === "multipart/form-data" && element.action.toLowerCase() === location.href.toLowerCase()
+          );
+          if (!plan.upload || !validUploadForm) throw Error("LIVE_FORM_CHANGED");
+        }
         const result = await fillLiveTextPreview(page, plan);
+        if (audio) {
+          await attachLiveAudio(page, plan.upload!, audio);
+          const current = browser;
+          page.once("close", () => { if (browser === current) void close().catch(() => undefined); });
+        }
         expiry = setTimeout(() => { void close().catch(() => undefined); }, 10 * 60_000);
         expiry.unref();
-        return result;
+        return audio
+          ? { ...result, status: "LIVE_AUDIO_PREVIEW_VERIFIED", audioFilesAttached: 1, audioHashVerified: true }
+          : result;
       } catch (error) {
         await close().catch(() => undefined);
         const code = error instanceof Error ? error.message : "";
