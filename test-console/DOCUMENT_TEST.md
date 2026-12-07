@@ -4,7 +4,9 @@
 
 **Daily report pickup** begins processing around 4 p.m. Eastern and works through the queue one PDF at a time. It keeps the configured extraction and contacts spreadsheets. Each new PDF gets its own extraction tab. Contact and campaign history accumulate in the shared database, and the scheduled run reuses completed research for contacts already linked to that report.
 
-The scanner checks MOS DEV Input about every five minutes. The scan itself starts no paid work. Files first seen together are ordered by Drive creation time, with a file ID tie-breaker. A pre-existing file moved into Input can have an older creation time. Waiting reports removed from Input are skipped. Once extraction has a checkpoint, restore a missing PDF to Input and click **Resume** to continue safely. Avoid replacing a queued or completed file in place. Upload revisions as new PDFs. Identical files are archived without repeating extraction or research.
+The daily trigger checks MOS DEV Input around 4 p.m. Eastern. While the queue is processing, a separate five-minute scan picks up additional PDFs. The worker schedules its next normal step after one minute and continues independently of the scan. Once the queue drains, new uploads wait for the next daily pickup.
+
+Files first seen together are ordered by Drive creation time, with a file ID tie-breaker. A pre-existing file moved into Input can have an older creation time. Waiting reports removed from Input are skipped. Once extraction has a checkpoint, restore a missing PDF to Input and click **Resume** to continue safely. Avoid replacing a queued or completed file in place. Upload revisions as new PDFs. Identical files are archived without repeating extraction or research.
 
 **Pause extraction** and **Pause research** let the active batch finish before stopping. **Turn off automation** cancels future scheduled work.
 

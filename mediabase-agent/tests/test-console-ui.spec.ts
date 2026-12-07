@@ -1,6 +1,12 @@
 import {test,expect} from '@playwright/test';
-import {resolve} from 'node:path';
-import {pathToFileURL} from 'node:url';
+const {renderConsole} = require('../../scripts/preview-mos-console.cjs');
+
+async function openView(page: import('@playwright/test').Page, view: string) {
+  await page.route('http://localhost/console', route => route.fulfill({
+    contentType: 'text/html', body: renderConsole(view)
+  }));
+  await page.goto('http://localhost/console');
+}
 
 async function consolePage(page: import('@playwright/test').Page, ready: boolean, document = false, paused = false) {
   await page.addInitScript(({ready,document,paused})=>{
@@ -18,6 +24,11 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
           const state=args[0]==='cancel'?'CANCELLED':args[0]==='resume'?'RUNNING':'PAUSED';
           run={...run,state,code:state==='CANCELLED'?'DOCUMENT_CANCELLED_BY_USER':''};
         }
+        if (key === 'mosAdvanceDocumentTest' && (window as any).delayBatch) {
+          const snapshot = {...run};
+          (window as any).finishBatch = () => success?.({ready: true, run: snapshot});
+          return;
+        }
         if(key==='mosAdvanceDocumentTest')run=run.reviewEachBatch?{...run,state:'PAUSED',contactsResearched:5,code:'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING'}:{...run,state:'COMPLETE',phase:'COMPLETE',contactsImported:11,eligibleContacts:11,contactsResearched:11,imported:true,archived:true,usage:{requests:12,estimatedUsd:null,unknownUsageRequests:0}};
         const data=key==='mosGetDocumentStatus'||key==='mosStartDocumentTest'||key==='mosAdvanceDocumentTest'||key==='mosControlDocumentTest'?{ready:document,run}:
           key==='mosGetSetupStatus'?{configuration:{ready:true,checks:[]},workflows:[]}:
@@ -30,7 +41,8 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
     }});
     (window as any).google={script:{run:client()}};
   },{ready,document,paused});
-  await page.goto(pathToFileURL(resolve(__dirname,'../../test-console/Index.html')).href);
+  await openView(page, 'overview');
+  await page.getByRole('button', {name: 'Open reports'}).click();
 }
 test('report pickup shows the waiting count',async({page})=>{
   await consolePage(page,true);
@@ -38,6 +50,47 @@ test('report pickup shows the waiting count',async({page})=>{
   await expect(page.locator('#pickup-storage')).toContainText('Contacts 1,200');
   await expect(page.locator('#pickup-storage')).toContainText('2 eligible for archive');
   await expect(page.getByRole('heading',{name:'Prepare another document demo'})).toHaveCount(0);
+});
+
+test('navigation keeps filenames private and avoids duplicate polling', async ({page}) => {
+  await consolePage(page, true, true, true);
+  await page.getByRole('button', {name: 'Overview'}).click();
+  await expect(page.getByRole('heading', {name: 'Overview'})).toBeFocused();
+  await expect(page.locator('#overview')).not.toContainText('real.pdf');
+  await expect(page.locator('#queue-summary')).toContainText('3 waiting');
+  await page.evaluate(() => (window as any).testIntervals.forEach((tick: Function) => tick()));
+  const methods = await page.evaluate(() => (window as any).testCalls.map((call: any) => call.method));
+  expect(methods.sort()).toEqual(['mosGetDocumentStatus', 'mosGetPickupStatus']);
+});
+
+test('compact screens can return to Overview without reopening the menu', async ({page}) => {
+  await page.setViewportSize({width: 375, height: 760});
+  await consolePage(page, true, true);
+  const back = page.getByRole('button', {name: 'Back to Overview'});
+  await back.click();
+  await expect(page.getByRole('heading', {name: 'Overview'})).toBeFocused();
+  await expect(back).toBeHidden();
+  await page.getByRole('button', {name: 'Open works'}).click();
+  await back.click();
+  await page.getByRole('button', {name: 'Menu'}).click();
+  await page.getByRole('button', {name: 'Developer tools'}).click();
+  await back.click();
+  await expect(page.getByRole('heading', {name: 'Overview'})).toBeFocused();
+});
+
+test('a late manual batch cannot undo cancellation after navigating away and back', async ({page}) => {
+  await consolePage(page, true, true);
+  await page.evaluate(() => { (window as any).delayBatch = true; });
+  page.on('dialog', dialog => dialog.accept());
+  await page.locator('#document-start').click();
+  await expect(page.locator('#document-pause')).toBeVisible();
+  await page.getByRole('button', {name: 'Overview'}).click();
+  await page.getByRole('button', {name: 'Open reports'}).click();
+  await page.locator('#document-cancel').click();
+  await expect(page.locator('#report-state')).toHaveText('Cancelled');
+  await page.evaluate(() => (window as any).finishBatch());
+  await expect(page.locator('#report-state')).toHaveText('Cancelled');
+  await expect(page.locator('#document-resume')).toBeHidden();
 });
 
 test('cancel confirms the report and removes its resume action', async ({page}) => {
@@ -49,8 +102,8 @@ test('cancel confirms the report and removes its resume action', async ({page}) 
   page.once('dialog', dialog => dialog.accept());
   await cancel.click();
   await expect(page.locator('#document-status')).toContainText('Cancelled. Saved results are kept.');
-  await expect(page.getByRole('button', {name: 'Continue next batch'})).toBeDisabled();
-  await expect(cancel).toBeDisabled();
+  await expect(page.locator('#document-resume')).toBeHidden();
+  await expect(page.locator('#document-cancel')).toBeHidden();
   const calls = await page.evaluate(() => (window as any).testCalls.filter((call: any) => call.method === 'mosControlDocumentTest'));
   expect(calls).toEqual([{method: 'mosControlDocumentTest', args: ['cancel', 'document-run']}]);
 });
@@ -77,7 +130,7 @@ test('MLC demo creates the linked example and downloads only when an approved ba
     }});
     (window as any).google = {script:{run:client()}};
   });
-  await page.goto(pathToFileURL(resolve(__dirname,'../../test-console/MlcDevPage.html')).href);
+  await openView(page, 'mlc');
   await page.getByRole('button',{name:'Create example Sheet'}).click();
   await expect(page.getByRole('link',{name:'Open example Sheet'})).toHaveAttribute('href', /spreadsheets\/d\/test/);
   await expect(page.locator('#count')).toContainText('1 of 1 works ready');
@@ -91,7 +144,7 @@ test('MLC demo creates the linked example and downloads only when an approved ba
 });
 test('independent service buttons send the selected suite and mode to the queue',async({page})=>{
   await consolePage(page,true);
-  await page.getByText('Developer regression checks (fixtures)',{exact:true}).click();
+  await page.getByRole('button', {name: 'Developer tools'}).click();
   await expect(page.locator('#market')).toBeEnabled();await expect(page.locator('#audio')).toBeEnabled();
   await page.locator('#mode').selectOption('full');await page.locator('#market').click();
   await expect(page.locator('#message')).toHaveText('Test request saved. Progress will update below.');
@@ -99,7 +152,7 @@ test('independent service buttons send the selected suite and mode to the queue'
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosQueueTest'));
   expect(calls.map((c:any)=>c.args.slice(0,2))).toEqual([['market','full'],['audio','quick']]);
   expect(calls[0].args[2]).not.toBe(calls[1].args[2]);
-  await expect(page.locator('.notice')).toContainText('production Mediabase submissions remain disabled');
+  await expect(page.locator('#developer')).toContainText('Production Mediabase submissions remain disabled');
 });
 
 test('real document button requires consent and runs the document controller, not the fixture queue',async({page})=>{
@@ -108,8 +161,8 @@ test('real document button requires consent and runs the document controller, no
   const before=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosAdvanceDocumentTest'||c.method==='mosStartDocumentTest'));
   expect(before).toHaveLength(0);
   page.once('dialog',d=>d.accept());await page.locator('#document-start').click();
-  await expect(page.locator('#document-status')).toContainText('11 / 11 eligible contacts processed');
-  await expect(page.locator('#document-status')).toContainText('COMPLETE');
+  await expect(page.locator('#progress-count')).toContainText('11 / 11');
+  await expect(page.locator('#report-state')).toHaveText('Complete');
   await expect(page.locator('#document-usage')).toContainText('Unavailable');
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>['mosQueueTest','mosAdvanceDocumentTest'].includes(c.method)));
   expect(calls.map((c:any)=>c.method)).toEqual(['mosAdvanceDocumentTest']);
@@ -123,7 +176,7 @@ test('declining the uncapped run confirmation performs no paid workflow dispatch
 });
 test('unconfigured bridge keeps both service buttons disabled with setup guidance',async({page})=>{
   await consolePage(page,false);
-  await page.getByText('Developer regression checks (fixtures)',{exact:true}).click();
+  await page.getByRole('button', {name: 'Developer tools'}).click();
   await expect(page.locator('#worker')).toHaveText('Bridge setup or authorization required.');
   await expect(page.locator('#market')).toBeDisabled();await expect(page.locator('#audio')).toBeDisabled();
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosQueueTest'));
@@ -137,8 +190,8 @@ test('hidden fixture panels do not poll the dispatcher, including timer ticks',a
   expect(calls).toHaveLength(0);
 });
 test('unfinished document suppresses fixture polling even when its panel is opened',async({page})=>{
-  await consolePage(page,true,true,true);await expect(page.locator('#document-status')).toContainText('194 contacts imported');
-  await page.getByText('Developer regression checks (fixtures)',{exact:true}).click();
+  await consolePage(page,true,true,true);await expect(page.locator('#metrics')).toContainText('Contacts imported194');
+  await page.getByRole('button', {name: 'Developer tools'}).click();
   await page.evaluate(()=>(window as any).testIntervals.forEach((fn:Function)=>fn()));
   await expect(page.locator('#worker')).toHaveText('Fixture dispatcher suspended while the document run is unfinished.');
   const calls=await page.evaluate(()=>(window as any).testCalls.filter((c:any)=>c.method==='mosGetTestDashboard'||c.method==='mosAdvanceDocumentTest'));
@@ -148,7 +201,7 @@ test('unfinished document suppresses fixture polling even when its panel is open
 
 test('real audio entry opens a local page without dispatching a fixture job', async ({page}) => {
   await consolePage(page, false);
-  await page.getByText('Developer regression checks (fixtures)', {exact:true}).click();
+  await page.getByRole('button', {name: 'Developer tools'}).click();
   await expect(page.locator('#audio-intake')).toHaveAttribute('href', 'http://127.0.0.1:4318/#from-console');
   await expect(page.locator('#audio-intake')).toHaveAttribute('target', '_top');
   await expect(page.locator('#audio')).toBeDisabled();

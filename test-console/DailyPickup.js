@@ -6,8 +6,8 @@ const MOS_PICKUP = {
   status: 'MOS_PICKUP_STATUS', lastResult: 'MOS_PICKUP_LAST_RESULT'
 };
 
-function mosPickupDeleteTimers_(handler, keepId) {
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === handler &&
+function mosPickupDeleteTimers_(handler, keepId, triggers = ScriptApp.getProjectTriggers()) {
+  triggers.filter(t => t.getHandlerFunction() === handler &&
     t.getUniqueId() !== keepId).forEach(t => ScriptApp.deleteTrigger(t));
 }
 
@@ -19,7 +19,11 @@ function mosPickupSchedule_(minutes) {
     id = ScriptApp.newTrigger(MOS_PICKUP.batch).timeBased().after(minutes * 60000).create().getUniqueId();
     p.setProperty(MOS_PICKUP.ticket, id);
   } else p.deleteProperty(MOS_PICKUP.ticket);
-  mosPickupDeleteTimers_(MOS_PICKUP.batch, id);
+  const triggers = ScriptApp.getProjectTriggers();
+  mosPickupDeleteTimers_(MOS_PICKUP.batch, id, triggers);
+  // The worker keeps its own cadence. Only a live queue needs a folder watcher.
+  if (minutes) mosPickupEnsureScanner_(p, triggers);
+  else mosPickupStopScanner_(p, triggers);
   return id;
 }
 
@@ -51,27 +55,36 @@ function mosSetDailyPickup(enabled) {
         p.setProperty(MOS_PICKUP.clock, clock);
       }
       mosPickupDeleteTimers_(MOS_PICKUP.daily, clock);
-      mosPickupEnsureScanner_(p);
-      p.setProperty(MOS_PICKUP.status, 'Waiting for the daily pickup.');
+      if (!p.getProperty(MOS_PICKUP.ticket)) {
+        mosPickupStopScanner_(p);
+        p.setProperty(MOS_PICKUP.status, 'Waiting for the daily pickup.');
+      }
     } else {
       p.deleteProperty(MOS_PICKUP.clock);
-      p.deleteProperty(MOS_PICKUP.scanner);
       mosPickupSchedule_(0);
       mosPickupDeleteTimers_(MOS_PICKUP.daily);
-      mosPickupDeleteTimers_(MOS_PICKUP.scan);
       p.setProperty(MOS_PICKUP.status, 'A batch already running can finish.');
     }
     return mosGetPickupStatus();
   });
 }
 
-function mosPickupEnsureScanner_(p) {
+function mosPickupStopScanner_(p, triggers) {
+  mosPickupDeleteTimers_(MOS_PICKUP.scan, undefined, triggers);
+  p.deleteProperty(MOS_PICKUP.scanner);
+}
+
+function mosPickupHasWork_(p) {
+  return mosPickupEntries_(p.getProperties()).some(entry => !entry.attention);
+}
+
+function mosPickupEnsureScanner_(p, triggers = ScriptApp.getProjectTriggers()) {
   let id = p.getProperty(MOS_PICKUP.scanner);
-  if (!id || !ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === id && t.getHandlerFunction() === MOS_PICKUP.scan)) {
+  if (!id || !triggers.some(t => t.getUniqueId() === id && t.getHandlerFunction() === MOS_PICKUP.scan)) {
     id = ScriptApp.newTrigger(MOS_PICKUP.scan).timeBased().everyMinutes(5).create().getUniqueId();
     p.setProperty(MOS_PICKUP.scanner, id);
   }
-  mosPickupDeleteTimers_(MOS_PICKUP.scan, id);
+  mosPickupDeleteTimers_(MOS_PICKUP.scan, id, triggers);
 }
 
 function mosRequireManualSetup_() {
@@ -90,7 +103,6 @@ function mosDailyPickup_(event) {
   const scanned = mosDocumentLock_(() => {
     const p = PropertiesService.getScriptProperties();
     if (!event || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.clock)) return;
-    mosPickupEnsureScanner_(p);
     // A partially completed sheet switch can be recovered by its existing worker.
     if (p.getProperty('MOS_DOCUMENT_SWITCH') && p.getProperty(MOS_PICKUP.active)) {
       mosPickupSchedule_(1);
@@ -98,24 +110,36 @@ function mosDailyPickup_(event) {
     }
     const run = mosDocumentRead_();
     mosPickupScanInput_(p, mosDocumentContext_(), run);
-    if (run?.state === 'PAUSED') return true;
-    if (mosPickupEntries_(p.getProperties()).length) {
+    if (run?.state === 'PAUSED') {
+      mosPickupStopScanner_(p);
+      return true;
+    }
+    if (mosPickupHasWork_(p)) {
       if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
+      else mosPickupEnsureScanner_(p);
       p.setProperty(MOS_PICKUP.status, 'Reports queued for background processing.');
-    } else p.setProperty(MOS_PICKUP.status, 'No new PDFs at the last pickup.');
+    } else {
+      mosPickupStopScanner_(p);
+      p.setProperty(MOS_PICKUP.status, 'No new PDFs at the last pickup.');
+    }
     return true;
   });
   if (scanned && typeof mosStorageDaily_ === 'function') mosStorageDaily_(String(event.triggerUid));
 }
 
-// Drive uploads have no Apps Script trigger. Observe the folder without starting paid work.
+// Old installations can still have an all-day scanner. Retire it before opening Drive.
 function mosScanPickup_(event) {
   return mosDocumentLock_(() => {
     const p = PropertiesService.getScriptProperties();
-    if (!event || !p.getProperty(MOS_PICKUP.clock) || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.scanner) ||
-        p.getProperty('MOS_DOCUMENT_SWITCH')) return;
-    mosPickupScanInput_(p, mosDocumentContext_(), mosDocumentRead_());
-    if (p.getProperty(MOS_PICKUP.ticket) && !mosPickupHasTicket_(p)) mosPickupSchedule_(1);
+    if (!event || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.scanner)) return;
+    if (!p.getProperty(MOS_PICKUP.clock) || !p.getProperty(MOS_PICKUP.ticket) || !mosPickupHasWork_(p)) {
+      return mosPickupStopScanner_(p);
+    }
+    if (p.getProperty('MOS_DOCUMENT_SWITCH')) return;
+    const run = mosDocumentRead_();
+    if (run?.state === 'PAUSED') return mosPickupStopScanner_(p);
+    mosPickupScanInput_(p, mosDocumentContext_(), run);
+    if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
   });
 }
 
