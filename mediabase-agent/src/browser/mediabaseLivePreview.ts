@@ -20,17 +20,17 @@ const RADIOS = {
 export type LivePreviewResult = {
   textFieldsChecked: number;
   radioGroupsChecked: number;
-  readyForSubmission: false;
+  readyForSubmission: boolean;
 } & ({ status: "LIVE_TEXT_PREVIEW_VERIFIED"; audioFilesAttached: 0 } |
-  { status: "LIVE_AUDIO_PREVIEW_VERIFIED"; audioFilesAttached: 1; audioHashVerified: true });
+  { status: "LIVE_AUDIO_PREVIEW_VERIFIED" | "LIVE_FORM_READY_FOR_OPERATOR"; audioFilesAttached: 1; audioHashVerified: true });
 export type LivePreviewAudio = { path: string; recordingYear: string | null; remove(): Promise<void> };
 export interface LiveFormPreview {
-  open(plan: ExpectedFormState, audio?: LivePreviewAudio, nativeLayout?: boolean): Promise<LivePreviewResult>;
+  open(plan: ExpectedFormState, audio?: LivePreviewAudio, nativeLayout?: boolean, liveRelease?: boolean): Promise<LivePreviewResult>;
   close(): Promise<void>;
 }
 
 /** Only server-held reviewed fields reach the DOM; never an audio file or path. */
-export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState, nativeLayout = false): Promise<LivePreviewResult> {
+export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState, nativeLayout = false, liveRelease = false): Promise<LivePreviewResult> {
   if (Object.keys(plan.text).length !== Object.keys(TEXT).length ||
       Object.keys(plan.radios).length !== Object.keys(RADIOS).length) throw Error("LIVE_PLAN_INVALID");
   const text: Record<string, string> = {}, radios: Record<string, string> = {};
@@ -50,9 +50,10 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState, n
     }
   }
   // Also exercised against synthetic DOM fixtures, never live test data.
-  const failure = await page.evaluate(({ text, radios, nativeLayout }) => {
+  const failure = await page.evaluate(({ text, radios, nativeLayout, liveRelease, expectedUrl }) => {
     const form = document.getElementById("app-frm-new-music-notification");
     if (!(form instanceof HTMLFormElement)) return "LIVE_FORM_CHANGED";
+    if (liveRelease && (location.href !== expectedUrl || form.action.toLowerCase() !== expectedUrl.toLowerCase() || form.method !== "post" || form.enctype !== "multipart/form-data")) return "LIVE_FORM_CHANGED";
     const elements = Array.from(form.elements);
     const fields: Record<string, HTMLInputElement | HTMLTextAreaElement> = {};
     const choices: Record<string, HTMLInputElement[]> = {};
@@ -107,6 +108,7 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState, n
       const checked = choices[name].filter(input => input.checked);
       if (checked.length !== 1 || checked[0].value !== value) return "LIVE_RADIO_MISMATCH:" + name;
     }
+    if (liveRelease) return null;
     form.removeAttribute("action");
     form.addEventListener("submit", event => event.preventDefault(), true);
     for (const input of elements) {
@@ -199,23 +201,24 @@ export async function fillLiveTextPreview(page: Page, plan: ExpectedFormState, n
     `;
     document.head.append(style);
     return null;
-  }, { text, radios, nativeLayout });
+  }, { text, radios, nativeLayout, liveRelease, expectedUrl: MEDIABASE_INSPECTION_URL });
   if (failure) throw Error(failure);
   return { status: "LIVE_TEXT_PREVIEW_VERIFIED", textFieldsChecked: Object.keys(text).length,
     radioGroupsChecked: Object.keys(radios).length, audioFilesAttached: 0, readyForSubmission: false };
 }
 
-async function attachLiveAudio(page: Page, expected: NonNullable<ExpectedFormState["upload"]>, audio: LivePreviewAudio) {
+async function attachLiveAudio(page: Page, expected: NonNullable<ExpectedFormState["upload"]>, audio: LivePreviewAudio, liveRelease = false) {
   const input = page.locator('#app-frm-new-music-notification input[type="file"][name="AudioFile"]');
   await input.setInputFiles(audio.path);
-  const observed = await input.evaluate(async (element: HTMLInputElement) => {
+  const observed = await input.evaluate(async (element: HTMLInputElement, liveRelease: boolean) => {
     const file = element.files?.[0];
-    if (!element.disabled || element.files?.length !== 1 || !file) return null;
+    if (element.disabled === liveRelease || element.files?.length !== 1 || !file) return null;
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await file.arrayBuffer()));
     return { name: file.name, size: file.size, sha256: Array.from(digest, b => b.toString(16).padStart(2, "0")).join("") };
-  });
+  }, liveRelease);
   if (!observed || observed.name !== expected.fileName || observed.size !== expected.size ||
       observed.sha256 !== expected.sha256) throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
+  if (liveRelease) return;
   await page.locator("#live-preview-notice").evaluate((notice, { name, year }) => {
     notice.textContent = "Reviewed form fields verified. Audio attached: " + name +
       ". The file matches the locally checked audio and tags." + (year ? " Recording year: " + year + "." : "") +
@@ -229,9 +232,11 @@ export function createLiveFormPreview(
 ): LiveFormPreview {
   let browser: Browser | undefined, activeAudio: LivePreviewAudio | undefined, opening = false;
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let releaseWindowOpen = false;
   let closing: Promise<void> | undefined;
   function close() {
     if (closing) return closing;
+    releaseWindowOpen = false;
     clearTimeout(expiry);
     const previous = browser;
     const audio = activeAudio;
@@ -245,22 +250,23 @@ export function createLiveFormPreview(
   }
   return {
     close,
-    async open(plan, audio, nativeLayout) {
-      if (opening) throw Error("LIVE_PREVIEW_BUSY");
+    async open(plan, audio, nativeLayout, liveRelease = false) {
+      if (liveRelease && !audio) throw Error("LIVE_AUDIO_REQUIRED");
+      if (opening || releaseWindowOpen) throw Error("LIVE_PREVIEW_BUSY");
       opening = true;
       try {
         await close();
         activeAudio = audio;
         browser = await launch();
-        const context = await browser.newContext({ viewport: null, javaScriptEnabled: false,
+        const context = await browser.newContext({ viewport: null, javaScriptEnabled: liveRelease,
           serviceWorkers: "block", acceptDownloads: false });
-        await installReadOnlyInspectionGuard(context);
+        if (!liveRelease) await installReadOnlyInspectionGuard(context);
         const page = await context.newPage();
         page.setDefaultTimeout(15000);
         const response = await page.goto(MEDIABASE_INSPECTION_URL, { waitUntil: "load", timeout: 30000 });
         if (!response?.ok() || page.url() !== MEDIABASE_INSPECTION_URL) throw Error("LIVE_FORM_UNAVAILABLE");
         // Registered last: blocks ALL subsequent requests, including GET navigation.
-        await context.route("**/*", route => route.abort("blockedbyclient"));
+        if (!liveRelease) await context.route("**/*", route => route.abort("blockedbyclient"));
         if (audio) {
           const validUploadForm = await page.locator("#app-frm-new-music-notification").evaluate(element =>
             element instanceof HTMLFormElement && element.method === "post" &&
@@ -268,14 +274,18 @@ export function createLiveFormPreview(
           );
           if (!plan.upload || !validUploadForm) throw Error("LIVE_FORM_CHANGED");
         }
-        const result = await fillLiveTextPreview(page, plan, nativeLayout);
+        const result = await fillLiveTextPreview(page, plan, nativeLayout, liveRelease);
         if (audio) {
-          await attachLiveAudio(page, plan.upload!, audio);
+          await attachLiveAudio(page, plan.upload!, audio, liveRelease);
           const current = browser;
           page.once("close", () => { if (browser === current) void close().catch(() => undefined); });
         }
-        expiry = setTimeout(() => { void close().catch(() => undefined); }, 10 * 60_000);
-        expiry.unref();
+        releaseWindowOpen = liveRelease;
+        if (!liveRelease) {
+          expiry = setTimeout(() => { void close().catch(() => undefined); }, 10 * 60_000);
+          expiry.unref();
+        }
+        if (liveRelease) return { ...result, status: "LIVE_FORM_READY_FOR_OPERATOR", readyForSubmission: true, audioFilesAttached: 1, audioHashVerified: true };
         return audio
           ? { ...result, status: "LIVE_AUDIO_PREVIEW_VERIFIED", audioFilesAttached: 1, audioHashVerified: true }
           : result;

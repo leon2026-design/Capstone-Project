@@ -206,11 +206,13 @@ export async function startAudioIntake(options: {
       return;
     }
 
-    if (req.method === "POST" && path === "/api/live-form-preview") {
+    if (req.method === "POST" && (path === "/api/live-form-preview" || path === "/api/live-release")) {
       if (req.headers.origin !== origin || req.headers["x-intake-token"] !== token ||
           req.headers["sec-fetch-site"] === "cross-site") {
         return json(res, 403, { error: "SESSION_REQUIRED" });
       }
+      const liveRelease = path === "/api/live-release";
+      if (liveRelease && (req.headers["x-confirm-live-release"] !== "true" || req.headers["content-type"] !== "application/octet-stream")) return json(res, 400, { error: "LIVE_RELEASE_CONFIRMATION_REQUIRED" });
       if (!livePreview) return json(res, 409, { error: "LIVE_PREVIEW_DISABLED" });
       if (liveBusy || busy) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
       liveBusy = true;
@@ -248,8 +250,8 @@ export async function startAudioIntake(options: {
             return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
           }
           const original = req.headers["x-mediabase-layout"] === "original";
-          const result = await livePreview.open(structuredClone(saved.plan), audio, original);
-          if (result.status !== "LIVE_AUDIO_PREVIEW_VERIFIED") throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
+          const result = await livePreview.open(structuredClone(saved.plan), audio, original, liveRelease);
+          if (result.status !== (liveRelease ? "LIVE_FORM_READY_FOR_OPERATOR" : "LIVE_AUDIO_PREVIEW_VERIFIED")) throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
           opened = true;
           return json(res, 200, original ? { ...result, layout: "original" } : result);
         }

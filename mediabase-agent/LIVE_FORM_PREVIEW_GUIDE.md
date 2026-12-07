@@ -28,9 +28,22 @@ and then run `npm run audio:intake`.
 
 The feature is off when that variable is absent. Existing mock filling remains available.
 
+## Send a reviewed release
+
+Choose **Continue to live Mediabase submission** after reviewing one recording.
+Confirm the filename. MOS rechecks the audio and fills the official website in
+a separate Chromium window. This window runs Mediabase's scripts and gives
+the website access to the reviewed details and file. Inspect the fields and
+select **Submit** on Mediabase when ready. Keep the window open through the
+upload and save the site's response. If the response is unclear, check the
+submission with Mediabase before sending the recording again. Close the window
+before opening another recording. MOS currently records no submission receipt.
+
+## Preview without sending
+
 1. Inspect a file or nested folder.
 2. Review a passing file and explicitly confirm metadata, declarations and exact audio.
-3. Fill and verify the local mock form.
+3. Select **Preview locally**.
 4. Confirm the exact recording, then click **Preview on live Mediabase with audio**.
 5. In the separate browser window, compare the filled text and declarations and
    check the selected filename and recording year. Close the window when finished.

@@ -258,7 +258,7 @@
     add(panel, 'p', row.relativePath).className = 'selected-file-name';
     if (m.year) add(panel, 'p', 'Recording year from tags: ' + m.year);
     add(panel, 'p',
-      'Values read from tags are starting points, not confirmed facts. Review the exact recording and version. This step fills a local mock form only.');
+      'Values read from tags are starting points, not confirmed facts. Review the exact recording and version. Choose a local preview or continue to the official Mediabase site.');
 
     form = add(panel, 'form');
     form.id = 'audio-review';
@@ -333,7 +333,7 @@
     }
 
     approvals = add(form, 'fieldset');
-    add(approvals, 'legend', 'Confirm for local form preparation');
+    add(approvals, 'legend', 'Confirm recording for review');
     missingIsrc = checkbox(approvals, 'confirmMissingIsrc',
       'I reviewed this recording and confirm its ISRC is unavailable.');
     checkbox(approvals, 'confirmMetadata',
@@ -341,10 +341,13 @@
     checkbox(approvals, 'confirmAudio',
       'I confirm this exact audio file is the intended recording and version, and I reviewed any reported filename/tag differences.');
 
-    prepare = add(form, 'button', 'Fill local mock form');
+    const release = add(form, 'button', 'Continue to live Mediabase submission');
+    release.type = 'button';
+    release.addEventListener('click', () => prepareForm(true));
+    prepare = add(form, 'button', 'Preview locally');
     prepare.type = 'button';
     prepare.id = 'prepare-form';
-    prepare.addEventListener('click', prepareForm);
+    prepare.addEventListener('click', () => prepareForm(false));
 
     message = add(panel, 'p');
     message.id = 'form-workflow-status';
@@ -439,7 +442,7 @@
     };
   }
 
-  async function prepareForm() {
+  async function prepareForm(liveRelease = false) {
     if (config.isBusy() || active?.result?.status !== 'PASSED' ||
         !form.reportValidity()) return;
 
@@ -457,6 +460,7 @@
     const [year, month, day] = fields.officialReleaseDate.split('-');
     fields.officialReleaseDate = month + '/' + day + '/' + year;
 
+    if (liveRelease && !window.confirm(`Open the official Mediabase submission form with “${file.name}” and these reviewed details? Select Submit on Mediabase to send the release.`)) return;
     const review = {
       fields,
       reviewerName: get('reviewerName').value.trim(),
@@ -551,6 +555,10 @@
         'Local form filled and independently checked, including the attached audio hash. Nothing submitted. Audio tags are unchanged; production readiness is not approved.';
       document.getElementById('form-workflow-title').focus();
       window.scrollTo({ top: 0, behavior: 'instant' });
+      if (liveRelease) {
+        config.setBusy(false);
+        await openLivePreview(true, true);
+      }
     } catch (error) {
       resetPreview();
       message.textContent = error.message || 'Local preparation failed.';
@@ -559,8 +567,8 @@
     }
   }
 
-  async function openLivePreview(nativeLayout) {
-    if (config.isBusy() || !prepared || !liveConfirm.checked) return;
+  async function openLivePreview(nativeLayout, liveRelease = false) {
+    if (config.isBusy() || !prepared || (!liveRelease && !liveConfirm.checked)) return;
     const snapshot = prepared;
     const file = files.get(active?.relativePath);
     if (!file) {
@@ -570,20 +578,24 @@
     config.setBusy(true);
     message.textContent = 'Filling the public form and verifying the attached audio…';
     try {
-      const response = await fetch('/api/live-form-preview', {
+      const response = await fetch(liveRelease ? '/api/live-release' : '/api/live-form-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', 'X-Intake-Token': config.token,
           'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': 'true',
-          'X-Mediabase-Layout': nativeLayout ? 'original' : 'preview' },
+          'X-Confirm-Live-Release': String(liveRelease), 'X-Mediabase-Layout': nativeLayout ? 'original' : 'preview' },
         body: file
       });
       const result = await response.json();
-      if (!response.ok || result.status !== 'LIVE_AUDIO_PREVIEW_VERIFIED' || result.audioHashVerified !== true) {
+      if (!response.ok || result.status !== (liveRelease ? 'LIVE_FORM_READY_FOR_OPERATOR' : 'LIVE_AUDIO_PREVIEW_VERIFIED') || result.audioHashVerified !== true) {
         throw Error(result.error === 'LIVE_PREVIEW_DISABLED'
           ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
           : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
       }
       if (nativeLayout && result.layout !== 'original') throw Error('Restart MOS Audio Intake to use the original Mediabase layout.');
+      if (liveRelease) {
+        message.textContent = 'Live form opened with the verified recording. Check the fields and click Submit on Mediabase. Check its confirmation before trying again.';
+        return;
+      }
       prepared.livePreview = result;
       message.textContent = 'Actual Mediabase form opened. Verified ' + result.textFieldsChecked +
         ' text fields, ' + result.radioGroupsChecked + ' declarations and options, and the attached audio file. No file was sent to Mediabase.';

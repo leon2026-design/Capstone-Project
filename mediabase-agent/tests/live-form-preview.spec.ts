@@ -206,7 +206,7 @@ test('browser session disables scripts and freezes all requests before showing r
   } finally { await session.close(); }
 });
 
-test('locked live form reads back the selected audio and blocks a submit request', async ({ browser, browserName }, info) => {
+for (const liveRelease of [false, true]) test(liveRelease ? 'operator can submit the verified audio to the intercepted official form' : 'locked live form reads back the selected audio and blocks a submit request', async ({ browser, browserName }, info) => {
   test.skip(browserName !== 'chromium', 'The production preview opens Chromium.');
   let context: Awaited<ReturnType<Browser['newContext']>> | undefined;
   const launcher = async () => ({
@@ -235,6 +235,21 @@ test('locked live form reads back the selected audio and blocks a submit request
   const p = plan();
   p.upload = { fileName: 'fiction.mp3', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   try {
+    if (liveRelease) {
+      expect(await session.open(p, audio, true, true)).toMatchObject({ status: 'LIVE_FORM_READY_FOR_OPERATOR' });
+      const page = context!.pages()[0];
+      let sent: Buffer | null = null;
+      await page.route('**/mbapp/NewMusicNotification', async route => {
+        sent = route.request().postDataBuffer();
+        await route.fulfill({ contentType: 'text/html', body: 'Fixture receipt' });
+      });
+      await page.getByRole('button', { name: 'Submit' }).click();
+      await expect(page.locator('body')).toHaveText('Fixture receipt');
+      // Chromium omits file bytes from intercepted network diagnostics. The file control hash was verified before submit.
+      expect(Buffer.from(sent!).toString()).toContain('filename="fiction.mp3"');
+      expect(Buffer.from(sent!).includes(Buffer.from(record.isrc))).toBe(true);
+      return;
+    }
     expect(await session.open(p, audio)).toMatchObject({ status: 'LIVE_AUDIO_PREVIEW_VERIFIED',
       audioFilesAttached: 1, audioHashVerified: true, readyForSubmission: false });
     const page = context!.pages()[0];
@@ -254,11 +269,11 @@ test('locked live form reads back the selected audio and blocks a submit request
 test('UI attaches verified audio only after confirmation and hides live preview after edits', async ({ page }) => {
   const opened: Buffer[] = [];
   const app = await startAudioIntake({ port: 0, livePreview: {
-    async open(_plan, audio) {
+    async open(_plan, audio, _original, liveRelease) {
       expect(audio).toBeDefined();
       opened.push(await fs.readFile(audio!.path));
       await audio!.remove();
-      return { status: 'LIVE_AUDIO_PREVIEW_VERIFIED', textFieldsChecked: 17, radioGroupsChecked: 5,
+      return { status: liveRelease ? 'LIVE_FORM_READY_FOR_OPERATOR' : 'LIVE_AUDIO_PREVIEW_VERIFIED', textFieldsChecked: 17, radioGroupsChecked: 5,
         audioFilesAttached: 1, audioHashVerified: true, readyForSubmission: false };
     },
     async close() {}
@@ -292,7 +307,15 @@ test('UI attaches verified audio only after confirmation and hides live preview 
     await expect(page.locator('#confirm-live-preview')).not.toBeChecked();
     await page.getByRole('button', { name: 'Back to recording', exact: true }).click();
     await expect(form).toBeVisible();
-    await form.locator('[name=title]').fill('Edited recording');
+    await form.locator('[name=comments]').fill('Release reviewed');
+    page.once('dialog', dialog => dialog.accept());
+    await form.locator('[name=confirmMetadata]').check();
+    await form.locator('[name=confirmAudio]').check();
+    await page.getByRole('button', {name:'Continue to live Mediabase submission'}).click();
+    await expect(page.locator('#form-workflow-status')).toContainText('click Submit on Mediabase');
+    expect(opened).toEqual([bytes, bytes]);
+    await page.getByRole('button', {name:'Back to recording', exact:true}).click();
+    await form.locator('[name=title]').fill('Edited again');
     await expect(page.locator('#live-preview-options')).toBeHidden();
   } finally { await app.close(); }
 });
