@@ -41,6 +41,11 @@ function selection(bytes: Buffer, relativePath = "folder/nested/song.mp3") {
   return { relativePath, size: bytes.length, sha256: hash(bytes) };
 }
 
+test("audio service check opens in its own browser tab", async ({page}) => {
+  await page.goto(app.origin + "/ready");
+  await expect(page.locator("body")).toContainText("MOS Audio Intake is ready.");
+});
+
 function headers(value: ReturnType<typeof selection>) {
   return {
     Origin: app.origin,

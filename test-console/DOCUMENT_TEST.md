@@ -57,33 +57,41 @@ Keep `MOS_LIVE_OPERATIONS_ENABLED`, `MOS_PAID_EXPERIMENTS_ENABLED`, `MOS_PRODUCT
 
 Run `node --test local-tests/*.cjs` and the focused console browser tests. `DocumentRun.test.cjs` uses the existing Apps Script VM/Sheets fixture: full 5/5/1 progression, idempotent Start, pause/resume, active/expired leases, explicit approvals, resource isolation, changed-document/cohort rejection, usage accounting, incomplete prices, and secret-free errors. Browser tests mock Google RPC; they prove UI dispatch/consent, not live provider behavior. No paid execution is part of these checks.
 
-## Prepare another sponsor demo
+## Process or cancel queued reports
 
-Finish the existing run first. Create two genuinely empty spreadsheets (no headers),
-with names beginning `MOS DEV `, inside the same Extraction and Contacts folders
-as the currently configured spreadsheets. Paste their links in **Prepare another
-document demo** and confirm **Prepare next document**. Setup rejects reused IDs,
-nonempty sheets, wrong folders, unfinished runs and outstanding engine leases.
+Add PDFs to MOS DEV Input. With **Daily report pickup** enabled, Apps Script
+scans the folder and works through the reports in order after the daily trigger.
+All reports use the same extraction and contacts spreadsheets. You can close the
+console while pickup runs and reopen it to check progress.
 
-Setup writes and reads back a private JSON checkpoint archive in the approved
-Processed folder before changing active bindings. Previous spreadsheets, data,
-PDFs and usage sheets are not changed. Only archived session checkpoint keys are
-removed from active Script Properties; keys, models and generic safety flags are
-retained. Archive files contain private run state; keep them private and out of Git.
-Do not rerun the old private configurator: it targets the original spreadsheets.
+Use **Cancel report** and confirm to stop the current report. Saved rows, review
+candidates, and usage receipts stay available. Any request already in flight can
+finish and incur charges. After that batch releases its lease, daily pickup moves
+on to the next waiting PDF. The cancelled Drive file is skipped on future scans.
+An unimported PDF stays in Input so you can remove it or inspect it later.
 
-If setup is interrupted, document calls and fixture dispatch fail closed. Reopen
-the page and use the same pending setup, shown in the form, to finish it. Never
-clear the setup guard or manually delete checkpoint properties.
+For the DEV check, queue two approved sample PDFs and cancel the first once it
+starts. Reopen the console after a pickup tick to check that the second advances.
+Refresh the queue and confirm the first is still excluded. Use **Pause** instead
+when you intend to **Resume** the same report later.
 
-After setup, add exactly one PDF to Input, refresh, and separately confirm Start.
-Extraction imports the report; research pauses after each invocation that makes
-progress (up to five contacts). Review results/usage, then explicitly choose
-**Continue next batch**. This is not a dollar spending cap: extraction and each
-contact can make multiple paid requests. Nothing runs merely by preparing sheets
-or dropping a PDF into Input. The page must stay open for each active batch.
+## Spreadsheet storage
 
-Deployment requires the updated `DocumentRun.js`, `Bridge.js`, and `Index.html`
-in the existing reviewed private staging project and an owner-published web-app
-version. No new scopes or triggers are needed. Closing old console tabs avoids
-old polling code continuing against the new version.
+Daily pickup records allocated cells across the Contacts and Extraction workbooks
+and the latest extraction and research batch durations. Elapsed time includes
+provider wait time.
+
+Once every 30 days, the idle worker previews the oldest error log rows older
+than 30 days. In DEV, the script owner can set the Script Property
+`MOS_STORAGE_ARCHIVE_MODE` to `archive` after reviewing the preview. With this
+setting, it copies and verifies up to 250 rows per daily pass before removing
+them from `Marketing_Run_Log`. A full pass continues with the next daily pickup.
+Archives are monthly Google Sheets in the configured shared project folder.
+The Contacts workbook links them from `MOS_Storage_Archives`.
+
+Schedule this while the source log is managed by MOS. The script lock coordinates
+MOS writes. Avoid editing the diagnostic log during a storage pass. A changed
+source, unexpected columns, formulas, notes, or a mismatched archive copy stops
+maintenance. Check the Apps Script execution log if the archive stays pending.
+The maintenance path only operates on the Marketing error log. Contacts,
+report fingerprints, import links, usage, jobs, and review evidence are retained.

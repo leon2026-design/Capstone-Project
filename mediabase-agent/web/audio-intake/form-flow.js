@@ -19,7 +19,8 @@
 
   let config, files = new Map(), active = null, prepared = null;
   let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
-  let livePanel, liveConfirm, liveButton;
+  let livePanel, liveConfirm, liveButton, nativeButton, inspected = [];
+  const dates = new Map();
   const profileKey = 'mos.mediabase.submitter-profile.v1';
   const commonFields = ['submitterName', 'email', 'company', 'phone', 'reviewerName'];
   let savedProfile = null;
@@ -88,6 +89,8 @@
   }
 
   function selectionChanged(next) {
+    dates.clear();
+    inspected = [];
     files = new Map(next.map(item => [item.relativePath, item.file]));
     active = null;
     resetPreview();
@@ -112,9 +115,11 @@
     prepare.disabled = busy || active?.result?.status !== 'PASSED';
     if (liveConfirm) liveConfirm.disabled = busy;
     if (liveButton) liveButton.disabled = busy || !prepared || !liveConfirm.checked;
+    if (nativeButton) nativeButton.disabled = liveButton.disabled;
   }
 
   function resultsChanged(rows) {
+    inspected = rows;
     if (!config) return;
     const tableRows = document.querySelectorAll('#rows > tr');
     rows.forEach((row, index) => {
@@ -166,9 +171,7 @@
       version: m.embeddedVersion || m.titleVersionHint || '',
       isrc: m.isrc || '',
       albumTitle: m.album || '',
-      officialReleaseDate: /^\d{4}-\d{2}-\d{2}$/.test(m.releaseDate || '')
-        ? m.releaseDate.slice(5, 7) + '/' + m.releaseDate.slice(8, 10) + '/' + m.releaseDate.slice(0, 4)
-        : ''
+      officialReleaseDate: dates.get(row.relativePath) ?? m.releaseDate ?? ''
     };
 
     for (const [name, text, required] of labels) {
@@ -178,17 +181,39 @@
       input.maxLength = 1500;
       input.required = Boolean(required);
       if (name === 'email') input.type = 'email';
+      if (name === 'officialReleaseDate') input.type = 'date';
       input.value = initial[name] || '';
 
       if (['artist', 'title', 'version', 'isrc', 'albumTitle', 'officialReleaseDate'].includes(name)) {
         add(label, 'small', input.value
           ? name === 'version' && !m.embeddedVersion
             ? 'Title hint — confirm this mix.'
-            : 'Read from embedded metadata — needs review.'
+            : name === 'officialReleaseDate' ? 'Confirm the release date for this recording.' : 'Read from embedded metadata — needs review.'
           : 'Not available from tags — enter a reviewed value if known.');
       }
     }
 
+    if (inspected.length > 1) {
+      const group = add(form, 'details');
+      add(group, 'summary', 'Apply release date to album tracks');
+      const members = inspected.filter(item => item.result?.status === 'PASSED').map(item => {
+        const label = add(group, 'label');
+        const check = add(label, 'input');
+        check.type = 'checkbox';
+        check.checked = item === row || Boolean(m.album && item.result.metadata?.album === m.album);
+        label.append(document.createTextNode(item.relativePath));
+        return {check, item};
+      });
+      const apply = add(group, 'button', 'Apply date to checked tracks');
+      apply.type = 'button';
+      apply.onclick = () => {
+        const input = get('officialReleaseDate');
+        if (!input.reportValidity()) return;
+        const selected = members.filter(member => member.check.checked);
+        for (const {item} of selected) dates.set(item.relativePath, input.value);
+        message.textContent = 'Release date applied to ' + selected.length + ' tracks. Review each recording before preparing its form.';
+      };
+    }
     const choices = add(form, 'fieldset');
     add(choices, 'legend', 'Recording declarations — choose explicitly');
 
@@ -242,20 +267,24 @@
     livePanel.hidden = true;
     add(livePanel, 'h3', 'Optional: preview the actual Mediabase form');
     panel.insertBefore(livePanel, previewHeading);
-    add(livePanel, 'p', 'Opens a separate locked browser window. Only reviewed text and declarations are filled. Audio is not attached; nothing is submitted. Site scripts and validation are disabled. The window closes after 10 minutes or when this server stops.');
+    add(livePanel, 'p', 'Opens a locked browser window with the reviewed text, declarations, and audio selected in the actual Mediabase form. No audio is transferred to Mediabase. The window closes after 10 minutes or when this server stops.');
     const liveLabel = add(livePanel, 'label');
     liveConfirm = add(liveLabel, 'input');
     liveConfirm.type = 'checkbox';
     liveConfirm.id = 'confirm-live-preview';
-    liveLabel.append(document.createTextNode(' Open a text-only preview of the public Mediabase form for this reviewed recording.'));
-    liveButton = add(livePanel, 'button', 'Open live text preview');
+    liveLabel.append(document.createTextNode(' Attach this exact reviewed recording in the live form for preview only.'));
+    liveButton = add(livePanel, 'button', 'Preview on live Mediabase with audio');
     liveButton.type = 'button';
     liveButton.id = 'open-live-preview';
     liveButton.disabled = true;
     liveConfirm.addEventListener('change', refreshControls);
-    liveButton.addEventListener('click', openLivePreview);
+    liveButton.addEventListener('click', () => openLivePreview(false));
+    nativeButton = add(livePanel, 'button', 'Fill original form on Mediabase');
+    nativeButton.type = 'button';
+    nativeButton.addEventListener('click', () => openLivePreview(true));
 
     form.addEventListener('input', event => {
+      if (event.target.name === 'officialReleaseDate') dates.set(row.relativePath, event.target.value);
       resetPreview();
       if (!['confirmMetadata', 'confirmAudio', 'confirmMissingIsrc'].includes(event.target.name)) {
         get('confirmMetadata').checked = false;
@@ -321,6 +350,8 @@
       if (name !== 'reviewerName') fields[name] = get(name).value.trim();
     }
     for (const [name] of declarations) fields[name] = get(name).value;
+    const [year, month, day] = fields.officialReleaseDate.split('-');
+    fields.officialReleaseDate = month + '/' + day + '/' + year;
 
     const review = {
       fields,
@@ -422,25 +453,34 @@
     }
   }
 
-  async function openLivePreview() {
+  async function openLivePreview(nativeLayout) {
     if (config.isBusy() || !prepared || !liveConfirm.checked) return;
     const snapshot = prepared;
+    const file = files.get(active?.relativePath);
+    if (!file) {
+      message.textContent = 'Select and inspect this file again before opening the live preview.';
+      return;
+    }
     config.setBusy(true);
-    message.textContent = 'Opening the public form in a locked text-only browser…';
+    message.textContent = 'Filling the public form and verifying the attached audio…';
     try {
       const response = await fetch('/api/live-form-preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Intake-Token': config.token },
-        body: JSON.stringify({ previewId: snapshot.previewId, confirmTextPreview: true })
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Intake-Token': config.token,
+          'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': 'true',
+          'X-Mediabase-Layout': nativeLayout ? 'original' : 'preview' },
+        body: file
       });
       const result = await response.json();
-      if (!response.ok || result.status !== 'LIVE_TEXT_PREVIEW_VERIFIED') {
+      if (!response.ok || result.status !== 'LIVE_AUDIO_PREVIEW_VERIFIED' || result.audioHashVerified !== true) {
         throw Error(result.error === 'LIVE_PREVIEW_DISABLED'
           ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
           : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
       }
+      if (nativeLayout && result.layout !== 'original') throw Error('Restart MOS Audio Intake to use the original Mediabase layout.');
       prepared.livePreview = result;
-      message.textContent = 'Actual Mediabase form opened and text checked. No audio attached; upload and submission remain disabled. This does not prove site validation or acceptance.';
+      message.textContent = 'Actual Mediabase form opened. Verified ' + result.textFieldsChecked +
+        ' text fields, ' + result.radioGroupsChecked + ' declarations and options, and the attached audio file. No file was sent to Mediabase.';
     } catch (error) {
       message.textContent = error.message || 'Live preview could not open.';
     } finally {

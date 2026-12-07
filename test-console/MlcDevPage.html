@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MLC Works — MOS DEV</title>
+<style>
+  body { max-width: 980px; padding: 24px; margin: 0 auto; color: #172b4d; font: 16px/1.5 system-ui, sans-serif }
+  section { border: 1px solid #dce1e8; border-radius: 8px; padding: 18px; margin: 18px 0 }
+  button { padding: 9px 13px; margin: 5px 8px 5px 0; cursor: pointer }
+  a { color: #154a96 }
+  .notice { background: #fff4d6; padding: 12px }
+  table { width: 100%; border-collapse: collapse }
+  th, td { text-align: left; vertical-align: top; border-bottom: 1px solid #dce1e8; padding: 8px }
+  .scroll { overflow: auto }
+  li { margin: 4px 0 }
+</style>
+</head><body>
+<nav><a href="<?= appUrl ?>" target="_top">Back to MOS DEV</a></nav>
+<main>
+  <h1>MLC Works</h1>
+  <p class="notice">Fictional data only. This test generates a workbook for inspection. Do not upload it to The MLC.</p>
+  <section aria-labelledby="sheet-title">
+    <h2 id="sheet-title">Connected test Sheet</h2>
+    <p id="status" role="status">Checking connection…</p>
+    <button id="create" type="button" hidden>Create example Sheet</button>
+    <button id="refresh" type="button">Refresh from Sheet</button>
+    <a id="sheet" href="#" target="_blank" rel="noopener" hidden>Open example Sheet</a>
+  </section>
+  <section aria-labelledby="review-title">
+    <h2 id="review-title">Review work decisions</h2>
+    <p id="count">Connect the example Sheet to continue.</p>
+    <div class="scroll">
+      <table id="review" hidden>
+        <thead><tr><th scope="col">Work</th><th scope="col">Lookup</th><th scope="col">Action</th><th scope="col">Recordings</th></tr></thead>
+        <tbody id="work-rows"></tbody>
+      </table>
+    </div>
+    <p><a href="https://portal.themlc.com/search#work" target="_blank" rel="noopener">Open public MLC Work Search</a></p>
+    <button id="download" type="button" disabled>Download test workbook</button>
+    <p id="download-status" role="status"></p>
+  </section>
+  <details>
+    <summary>How to test</summary>
+    <ol>
+      <li>Create the example Sheet, then check the new, existing, ambiguous, and missing-share cases.</li>
+      <li>Download the test workbook. Verify that only Fictional Night Signal appears, with two writer rows and its primary recording.</li>
+      <li>If you can edit the Sheet, change the approved work’s lookup decision to AMBIGUOUS and click Refresh from Sheet. The download should become unavailable. Restore NEW_CONFIRMED when finished.</li>
+    </ol>
+  </details>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const labels = {NEW_CONFIRMED: 'New work confirmed', EXISTING: 'Existing work',
+  AMBIGUOUS: 'Ambiguous match', LOOKUP_ERROR: 'Search unavailable'};
+let configured = false, exportCount = 0, pending = false;
+function buttons() {
+  el('create').disabled = el('refresh').disabled = pending;
+  el('download').disabled = pending || exportCount < 1 || exportCount > 300;
+}
+function fail(error) {
+  pending = false;
+  exportCount = 0;
+  el('status').textContent = 'Unable to finish. ' + (error?.message || 'Refresh and try again.');
+  buttons();
+}
+function cell(row, value) {
+  const td = row.insertCell();
+  td.textContent = value;
+  return td;
+}
+function render(data) {
+  configured = data.configured;
+  pending = false;
+  el('create').hidden = configured;
+  el('sheet').hidden = !configured;
+  el('review').hidden = !configured;
+  el('work-rows').replaceChildren();
+  exportCount = 0;
+  if (!configured) {
+    el('status').textContent = 'Create a fictional example Sheet to start.';
+    el('count').textContent = 'Connect the example Sheet to continue.';
+  } else {
+    el('sheet').href = data.sheetUrl;
+    el('status').textContent = 'Connected to MOS DEV MLC Works.';
+    let ready = 0;
+    for (const work of data.works) {
+      const row = el('work-rows').insertRow();
+      cell(row, work.title);
+      cell(row, (labels[work.lookup] || 'Not checked') + (work.songCode ? ' · ' + work.songCode : ''));
+      cell(row, work.issues.length ? work.issues.join(' ') : 'Ready for test export · ' + work.controlledShare + '% controlled');
+      cell(row, work.recordingCount);
+      if (work.exportRows.length) ready++;
+      exportCount += work.exportRows.length;
+    }
+    el('count').textContent = ready + ' of ' + data.works.length + ' works ready · ' + exportCount + ' workbook rows.' +
+      (exportCount > 300 ? ' Reduce the batch to 300 rows.' : '');
+  }
+  buttons();
+}
+function read(create) {
+  if (pending) return;
+  pending = true;
+  buttons();
+  el('status').textContent = create ? 'Creating the example Sheet…' : 'Reading the example Sheet…';
+  const server = google.script.run.withSuccessHandler(render).withFailureHandler(fail);
+  if (create) server.mosMlcSetupDemo();
+  else server.mosMlcReadDemo();
+}
+el('create').onclick = () => read(true);
+el('refresh').onclick = () => read(false);
+el('download').onclick = () => {
+  if (!configured || pending) return;
+  pending = true;
+  buttons();
+  el('download-status').textContent = 'Rechecking the Sheet and preparing the workbook…';
+  google.script.run.withFailureHandler(error => {
+    el('download-status').textContent = 'Download stopped. Refresh the Sheet and check the work decisions.';
+    fail(error);
+  }).withSuccessHandler(file => {
+    const bytes = Uint8Array.from(atob(file.base64), value => value.charCodeAt(0));
+    const url = URL.createObjectURL(new Blob([bytes], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    el('download-status').textContent = 'Downloaded ' + file.rows + ' fictional workbook rows.';
+    pending = false;
+    buttons();
+  }).mosMlcDownloadDemo();
+};
+read(false);
+</script></body></html>

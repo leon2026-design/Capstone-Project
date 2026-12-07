@@ -121,6 +121,7 @@ function runDJEnrichmentLive(options) {
 		const budgetMs = Math.max(0, researchDeadline - started - networkReserveMs);
 		if (!budgetMs) throw new Error("Research timeout and page-fetch settings leave no safe Apps Script execution budget.");
 		while (summary.processed.length < jobLimit && Date.now() - started < budgetMs) {
+			if (typeof mosDocumentAssertNotCancelled_ === 'function') mosDocumentAssertNotCancelled_();
 			const next = pendingJobs.find(row => !completedJobs.has(row[0]));
 			if (!next) break;
 			const contact = next[1] || next[2];
