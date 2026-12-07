@@ -282,6 +282,8 @@ test('UI attaches verified audio only after confirmation and hides live preview 
     await expect(page.locator('#form-workflow-status')).toContainText('Actual Mediabase form opened');
     expect(opened).toEqual([bytes]);
     await expect(page.locator('#confirm-live-preview')).not.toBeChecked();
+    await page.getByRole('button', { name: 'Back to recording', exact: true }).click();
+    await expect(form).toBeVisible();
     await form.locator('[name=title]').fill('Edited recording');
     await expect(page.locator('#live-preview-options')).toBeHidden();
   } finally { await app.close(); }

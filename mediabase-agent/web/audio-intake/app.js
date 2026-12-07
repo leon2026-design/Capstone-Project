@@ -26,17 +26,33 @@ function render() {
   for (const row of rows) {
     const tr = document.createElement('tr');
     const m = row.result?.metadata;
-    const values = [
-      row.relativePath, m?.format, m?.artist, m?.title,
-      m?.embeddedVersion || (
-        m?.titleVersionHint ? m.titleVersionHint + ' (title hint)' : null
-      ),
-      m?.isrc, row.result?.status
-    ];
+    const values = [row.relativePath, row.result?.status];
 
-    for (const value of values) {
+    for (const [index, value] of values.entries()) {
       const td = document.createElement('td');
-      td.textContent = value ?? '—';
+      const text = document.createElement(index === 0 ? 'strong' : 'span');
+      text.textContent = value ?? '—';
+
+      if (index === 1) {
+        text.className = 'status-chip';
+        text.dataset.status = String(value || '');
+      }
+
+      td.append(text);
+
+      if (index === 0) {
+        const metadata = document.createElement('small');
+        metadata.textContent = [
+          m?.format, m?.artist, m?.title,
+          m?.embeddedVersion || (
+            m?.titleVersionHint ? m.titleVersionHint + ' (title hint)' : ''
+          ),
+          m?.isrc
+        ].filter(Boolean).join(' · ') ||
+          'Metadata unavailable — review findings';
+        td.append(metadata);
+      }
+
       tr.append(td);
     }
 

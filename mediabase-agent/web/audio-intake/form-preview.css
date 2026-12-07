@@ -81,3 +81,25 @@
     }
 
 input:disabled,textarea:disabled{color:#172b4d;background:#f5f7fa;opacity:1}
+
+/* MOS local prepared form: shared Editorial Ledger styling. */
+body {
+  font: 14px/1.5 Inter, system-ui, sans-serif;
+  color: #1a1d21;
+  background: #faf9f5;
+  max-width: 1000px;
+  margin: 0 auto;
+  padding: 20px;
+}
+fieldset { border-color: #d4d1c9; background: white; border-radius: 8px; }
+input, textarea { border: 1px solid #d4d1c9; border-radius: 4px; }
+input:disabled, textarea:disabled {
+  color: #1a1d21;
+  background: #f5f4f0;
+  opacity: 1;
+}
+@media (min-width: 700px) {
+  form { grid-template-columns: 1fr 1fr; }
+  fieldset { min-width: 0; }
+  form > fieldset:last-of-type { grid-column: 1 / -1; }
+}
