@@ -387,28 +387,57 @@ document.querySelector('.skip-link').addEventListener('click', event => {
   $('back-to-console').focus();
 });
 
-// Return through the same browser tab used by the console link.
-$('back-to-console').addEventListener('click', () => {
+function setMenu(open) {
+  $('mos-menu').setAttribute('aria-expanded', String(open));
+  $('navigation').classList.toggle('open', open);
+}
+$('mos-menu').onclick = () => setMenu($('mos-menu').getAttribute('aria-expanded') !== 'true');
+$('mos-audio-nav').addEventListener('click', () => setMenu(false));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('navigation').classList.contains('open')) {
+    setMenu(false);
+    $('mos-menu').focus();
+  }
+});
+
+// Accept only a bare MOS deployment or the loopback preview. Never follow
+// arbitrary URLs, query parameters or credentials supplied in the fragment.
+function consoleTarget() {
+  if (!location.hash.startsWith('#from-console?')) return null;
+  const value = new URLSearchParams(location.hash.split('?')[1]).get('console');
+  if (value === 'http://127.0.0.1:4319/') return new URL(value);
+  if (!/^https:\/\/script\.google\.com\/(?:a\/macros\/[a-z0-9.-]+|macros)\/s\/[a-zA-Z0-9_-]+\/(?:dev|exec)$/.test(value)) return null;
+  return new URL(value);
+}
+
+function returnToConsole(view) {
+  setMenu(false);
   const status = $('navigation-status');
-
   if (busy || selecting) {
-    status.textContent =
-      'Finish inspection, or stop after the current file, before returning.';
+    status.textContent = 'Finish inspection, or stop after the current file, before returning.';
     return;
   }
-
-  if (location.hash !== '#from-console' || history.length < 2) {
-    status.textContent =
-      'To use this arrow, open Mediabase from the MOS console in the same tab.';
+  const target = consoleTarget();
+  const legacy = location.hash === '#from-console' && history.length >= 2;
+  if (!target && !legacy) {
+    status.textContent = 'To use this navigation, open Mediabase from the MOS console in the same tab.';
     return;
   }
-
   if ((rows.length || selected.length) && !window.confirm(
     'Return to the console? Download any results you want to keep first. This page does not save results permanently.'
   )) return;
 
-  history.back();
-});
+  if (!target) return history.back();
+  if (view !== 'overview') target.searchParams.set('workflow', view);
+  location.assign(target.href);
+}
+
+$('back-to-console').onclick = () => returnToConsole('overview');
+for (const button of document.querySelectorAll('[data-console-view]')) {
+  // Older consoles only supply browser history, without a deployment URL.
+  button.hidden = !consoleTarget() && button.dataset.consoleView !== 'overview';
+  button.onclick = () => returnToConsole(button.dataset.consoleView);
+}
 
 window.AudioFormFlow.connect({
   isBusy: () => busy || selecting,

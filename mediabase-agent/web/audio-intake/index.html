@@ -9,12 +9,25 @@
 </head>
 <body data-session="__INTAKE_TOKEN__" data-max-bytes="__MAX_FILE_BYTES__">
 <a class="skip-link" href="#main-content">Skip to content</a>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="mos-icons">
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path stroke-width="3" d="M5 20V10m7 10V4m7 16v-7"/></symbol>
+  <symbol id="radio" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M4 7l14-5M3 11h18M7 15h3m-3 3h3"/><circle cx="16.5" cy="16" r="2"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M3 6v15h15M7 3h14v14H7zM15 12V6h3"/><circle cx="13.5" cy="12" r="1.5"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="M8 6l-6 6 6 6m8-12 6 6-6 6"/></symbol>
+</svg>
 <aside class="mos-rail" aria-label="MOS navigation">
-<div class="mos-brand"><strong>MOS</strong><span>Music Operations Suite</span></div>
-<nav aria-label="Local Mediabase">
-<button type="button" id="mos-audio-nav" aria-current="page">Mediabase</button>
-</nav>
-<p class="rail-caption">Local audio helper</p>
+  <div class="mos-brand">
+    <div><strong>MOS</strong><span>Music Operations Suite</span></div>
+    <button id="mos-menu" aria-expanded="false" aria-controls="navigation">Menu</button>
+  </div>
+  <nav id="navigation" aria-label="Main">
+    <button type="button" data-console-view="overview"><svg aria-hidden="true"><use href="#grid"/></svg>Overview</button>
+    <button type="button" data-console-view="reports"><svg aria-hidden="true"><use href="#chart"/></svg>Reports</button>
+    <button type="button" id="mos-audio-nav" aria-current="page"><svg aria-hidden="true"><use href="#radio"/></svg>Mediabase</button>
+    <button type="button" data-console-view="mlc"><svg aria-hidden="true"><use href="#music"/></svg>MLC Works</button>
+    <button type="button" data-console-view="developer"><svg aria-hidden="true"><use href="#code"/></svg>Developer tools</button>
+  </nav>
 </aside>
 <main id="main-content" class="mos-local-shell">
 <button id="back-to-console" type="button">

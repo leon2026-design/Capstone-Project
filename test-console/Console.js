@@ -75,6 +75,7 @@ function mosView_(name) {
 function doGet(e) {
   const workflow = e?.parameter?.workflow;
   const page = HtmlService.createTemplateFromFile('Index');
+  page.consoleUrl = ScriptApp.getService().getUrl() || '';
   page.initialView = ['reports', 'mlc', 'developer'].includes(workflow) ? workflow : 'overview';
   return page.evaluate()
     .setTitle(workflow === 'mlc' ? 'MLC Works — MOS DEV' : 'Music Operations Suite — DEV')

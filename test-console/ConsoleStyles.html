@@ -76,7 +76,11 @@
   }
   .brand { padding: 0 12px; color: var(--muted); font-size: 13px }
   .brand strong { display: block; color: var(--primary); font-size: 24px; letter-spacing: -.04em }
-  #menu, #back-overview { display: none }
+  #menu { display: none }
+  #back-overview { margin-bottom: 12px }
+  #back-overview svg { transform: rotate(180deg) }
+  #audio-help { margin-bottom: 16px }
+  #audio-help a { display: inline-block; margin-top: 8px }
   nav { margin-top: 36px; flex: 1; display: flex; flex-direction: column; gap: 5px }
   nav button, nav a {
     display: flex;
@@ -167,8 +171,6 @@
     .brand { display: flex; justify-content: space-between; align-items: center; padding: 0 }
     .brand strong { font-size: 21px }
     #menu { display: block }
-    #back-overview { display: inline-flex; margin-bottom: 12px }
-    #back-overview svg { transform: rotate(180deg) }
     nav { display: none; margin-top: 16px }
     nav.open { display: flex }
     main { margin: 0; padding: 32px 24px }
