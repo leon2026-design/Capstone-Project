@@ -1,0 +1,347 @@
+<section id="reports" hidden>
+  <header class="row">
+    <h1 tabindex="-1">Reports</h1>
+    <button id="report-refresh">Refresh status</button>
+  </header>
+  <div class="panel">
+    <div class="row">
+      <h2 id="report-title">Marketing analysis</h2>
+      <span class="tag" id="report-state">Checking…</span>
+    </div>
+    <p id="report-error" class="error" role="alert"></p>
+    <div id="document-status" role="status" hidden>
+      <div class="row"><span id="progress-label"></span><strong id="progress-count"></strong></div>
+      <progress id="document-progress" aria-labelledby="progress-label"></progress>
+      <dl id="metrics"></dl>
+      <p id="run-note"></p>
+    </div>
+    <p id="manual-input" hidden>Place one PDF in MOS DEV Input. Start imports and archives it, then researches eligible contacts. Candidates require human review.</p>
+    <p id="paid" class="notice" hidden>Extraction and research are paid with <strong>no dollar cap</strong>.
+      Keep this tab open for manual runs. Research processes up to five contacts per batch.
+      <span id="batch-review" hidden>Review each batch before continuing.</span></p>
+    <div class="actions" id="run-actions" hidden>
+      <button id="document-start" class="primary" hidden>Start report</button>
+      <button id="document-pause" hidden>Pause</button>
+      <button id="document-resume" class="primary" hidden>Resume</button>
+      <button id="document-cancel" class="danger" hidden>Cancel report</button>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="row">
+      <div class="actions"><h2>Daily pickup</h2><span class="tag" id="schedule">Checking…</span></div>
+      <button id="queue-refresh">Refresh queue</button>
+    </div>
+    <p id="pickup-error" class="error" role="alert"></p>
+    <div class="row">
+      <div class="actions" role="status"><strong id="pickup-queue"></strong><span id="held" class="tag warning" hidden></span></div>
+      <div class="actions">
+        <button id="retry-held" hidden>Retry oldest held report</button>
+        <button id="daily-on" hidden>Enable daily pickup</button>
+        <button id="daily-off" hidden>Turn off automation</button>
+      </div>
+    </div>
+    <p id="attention-help" hidden></p>
+    <p id="daily-status"></p>
+    <details class="help">
+      <summary>Schedule and latest result</summary>
+      <p>MOS checks DEV Input around 4 p.m. Eastern and processes queued PDFs one at a time in the background. While processing, MOS checks for new PDFs about every five minutes. After the queue finishes, new uploads wait for the next daily pickup. Paid extraction and research have no dollar cap.</p>
+      <p id="pickup-last-result"></p>
+    </details>
+  </div>
+  <div class="folds" id="report-details" hidden>
+    <details id="usage" hidden>
+      <summary>Usage and processing</summary>
+      <dl id="document-usage"></dl>
+      <p id="billing"></p>
+    </details>
+    <details id="sheets" hidden>
+      <summary>Spreadsheet links</summary>
+      <div class="actions">
+        <a id="contacts" class="button" target="_blank" rel="noopener">Contacts</a>
+        <a id="extraction" class="button" target="_blank" rel="noopener">Extraction</a>
+      </div>
+    </details>
+    <details id="storage" hidden>
+      <summary id="storage-label">Storage and performance</summary>
+      <p id="pickup-storage"></p>
+    </details>
+  </div>
+</section>
+<script>
+const reports = (() => {
+  let run = null, ready = false, review = false, pickup = null;
+  let checking = false, queueBusy = false, acting = false, advancing = false, auto = false;
+  let revision = 0, lastRead = 0, lastPickup = 0;
+  const terminal = () => ['CANCELLED', 'COMPLETE'].includes(run?.state);
+  const blocksFixtures = () => Boolean(run && (!terminal() || run.busy));
+  const actions = ['start', 'pause', 'resume', 'cancel'];
+  const notes = {
+    PAUSE_REQUESTED_WAITING_FOR_BATCH: 'Pausing after this batch.',
+    PAUSED_BY_USER: 'Paused. Resume when ready.',
+    BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING: 'Review this batch before continuing.',
+    RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED: 'Review the candidates in the contacts spreadsheet.',
+    INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME: 'A batch was interrupted. Check usage before resuming.',
+    NO_PROGRESS_REVIEW_REQUIRED: 'Check research progress and usage before resuming.',
+    SHEET_CAPACITY_FAILED: 'Check workbook capacity and permissions, then resume.',
+    DUPLICATE_REPORT_SKIPPED: 'Duplicate report skipped.',
+    REMOVED_BEFORE_EXTRACTION: 'Report removed before extraction.',
+    DOCUMENT_CONTENT_CHANGED: 'Restore the original report before resuming. Upload revisions as a new PDF.',
+    QUEUED_PDF_MOVED_OR_CHANGED: 'Restore the report to its expected folder, then resume.',
+    EXTRACTION_SECTION_FAILED: 'Check the failed section in Apps Script executions before retrying.'
+  };
+
+  function overview() {
+    const held = pickup?.attention?.count;
+    const alerts = [];
+    if (el('pickup-error').textContent) alerts.push('Queue unavailable');
+    if (el('report-error').textContent) alerts.push('Check report status');
+    if (held) alerts.push(held === 1 ? '1 report needs attention' : held + ' reports need attention');
+    if (ready && run?.state === 'PAUSED') alerts.push('Report paused');
+    if (ready && run?.state === 'RUNNING' && !run.scheduled && !auto && !run.busy && !acting) alerts.push('Manual report needs review');
+    if (pickup?.storage?.needsAttention) alerts.push('Check spreadsheet storage');
+    el('overview-alert').textContent = alerts.join(' · ');
+    el('alert').hidden = !alerts.length;
+    el('nav-count').hidden = !pickup;
+    el('nav-count').textContent = pickup ? pickup.queuedCount + ' waiting' : '';
+    const summary = [];
+    if (ready && run?.state === 'RUNNING') summary.push(run.phase === 'EXTRACTION' ? 'Extracting' : 'Researching');
+    if (pickup) summary.push(pickup.queuedCount + ' waiting', pickup.enabled ? 'Daily pickup around 4 p.m. Eastern' : 'Daily pickup off');
+    el('queue-summary').textContent = summary.join(' · ') || (el('pickup-error').textContent ? 'Refresh the queue in Reports.' : 'Checking the queue…');
+    el('report-details').hidden = ['usage', 'sheets', 'storage'].every(id => el(id).hidden);
+  }
+
+  function controls() {
+    const active = ready && run && !terminal();
+    const pausing = run?.code === 'PAUSE_REQUESTED_WAITING_FOR_BATCH';
+    const canResume = active && !run.busy && !advancing && !pausing &&
+      (run.state === 'PAUSED' || (!run.scheduled && !auto));
+    const available = {
+      start: ready && !run,
+      pause: active && run.state === 'RUNNING' && !pausing,
+      resume: canResume,
+      cancel: active
+    };
+    el('document-pause').textContent = run?.phase === 'EXTRACTION' ? 'Pause extraction' : 'Pause research';
+    el('document-resume').textContent = review ? 'Continue next batch' : 'Resume';
+    actions.forEach(action => {
+      const button = el('document-' + action);
+      button.hidden = !available[action];
+      button.disabled = acting || button.hidden;
+    });
+    el('run-actions').hidden = !actions.some(action => available[action]);
+    el('manual-input').hidden = !available.start;
+    el('paid').hidden = !available.start && !(active && (!run.scheduled || canResume));
+    el('batch-review').hidden = !review || run?.code === 'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING';
+    el('report-refresh').disabled = acting || checking || advancing || auto;
+  }
+
+  function metrics(id, values) {
+    const list = el(id);
+    list.replaceChildren();
+    for (const [label, value] of Object.entries(values)) {
+      if (value == null) continue;
+      const group = append(list, 'div', '');
+      append(group, 'dt', label);
+      append(group, 'dd', value);
+    }
+  }
+
+  function renderRun() {
+    el('document-status').hidden = !run;
+    el('usage').hidden = !run;
+    el('sheets').hidden = !run?.contactsUrl && !run?.extractionUrl;
+    el('report-title').textContent = !run ? 'Marketing analysis' : run.scheduled ? 'Scheduled report' : 'Manual report';
+    const state = !run ? 'Ready' : run.state === 'CANCELLED' && run.busy ? 'Cancelling' : run.state.toLowerCase();
+    el('report-state').textContent = state[0].toUpperCase() + state.slice(1);
+    el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' ? 'warning' : '');
+    if (!run) return;
+    const extracting = run.phase === 'EXTRACTION';
+    const total = extracting ? run.sectionsTotal : run.eligibleContacts;
+    const done = extracting ? run.sectionsDone : run.contactsResearched;
+    el('progress-label').textContent = extracting ? 'Extraction · sections' : 'Research · eligible contacts';
+    el('progress-label').hidden = terminal() && !total;
+    el('progress-count').textContent = total ? done + ' / ' + total + ' · ' + Math.round(done / total * 100) + '%' : '';
+    el('document-progress').hidden = !total;
+    el('document-progress').max = total || 1;
+    el('document-progress').value = done || 0;
+    metrics('metrics', {
+      'Contacts imported': run.contactsImported, 'Researched': run.contactsResearched,
+      'Policy / identity exclusions': run.excludedContacts, 'Awaiting review': run.candidates
+    });
+    el('run-note').textContent = run.state === 'CANCELLED'
+      ? (run.busy ? 'Cancelling. An in-flight request may finish and incur charges.' : 'Cancelled. Saved results are kept.')
+      : notes[run.code] || run.code || '';
+    const u = run.usage;
+    metrics('document-usage', {
+      'Requests': u.requests, 'Est. cost (USD)': u.estimatedUsd ?? 'Unavailable',
+      'Web searches': u.webSearchCalls, 'Unknown usage': u.unknownUsageRequests,
+      'Input tokens': u.inputTokens, 'Output tokens': u.outputTokens, 'Reasoning tokens': u.reasoningTokens,
+      'Platform jobs': run.platformJobs, 'Imported': run.imported ? 'Yes' : 'No', 'Archived': run.archived ? 'Yes' : 'No'
+    });
+    el('billing').textContent = u.estimatedUsd == null
+      ? 'Rates or usage incomplete. Check provider billing for actual charges.' : 'Estimated cost only. Check provider billing for actual charges.';
+    sheetLink(el('contacts'), run.contactsUrl);
+    sheetLink(el('extraction'), run.extractionUrl);
+  }
+
+  // Only explicit Start/Resume enables the manual loop. Never advance a scheduled run here.
+  function accept(data, startLoop = false) {
+    lastRead = Date.now();
+    ready = data.ready;
+    if (!ready) {
+      auto = false;
+      el('report-state').className = 'tag warning';
+      el('report-state').textContent = 'Unavailable';
+      el('document-status').hidden = true;
+      el('usage').hidden = el('sheets').hidden = true;
+      el('report-error').textContent = (data.code || 'Connection interrupted') +
+        '. A batch may still be running. Refresh status before taking another action.';
+    } else {
+      el('report-error').textContent = '';
+      run = data.run;
+      review = Boolean(run?.reviewEachBatch || data.settings?.reviewEachBatch);
+      auto = (auto || startLoop) && run?.state === 'RUNNING' && !run.scheduled && !run.busy &&
+        run.code !== 'PAUSE_REQUESTED_WAITING_FOR_BATCH';
+      renderRun();
+    }
+    controls();
+    overview();
+    developer.reportChanged();
+  }
+
+  async function status(force = false) {
+    if (document.hidden || checking || acting || advancing || auto) return;
+    const interval = run?.busy || run?.state === 'RUNNING' ? 15000 : 120000;
+    if (!force && Date.now() - lastRead < interval) return;
+    const version = revision;
+    checking = true;
+    const restore = loading(el('report-refresh'), 'Refreshing…');
+    const data = await rpc(server => server.mosGetDocumentStatus()).catch(() => ({ready: false}));
+    checking = false;
+    restore();
+    if (version === revision) accept(data);
+    else el('report-refresh').disabled = acting || advancing || auto;
+  }
+
+  async function step() {
+    if (!auto || advancing || acting) return;
+    advancing = true;
+    const version = revision;
+    const data = await rpc(server => server.mosAdvanceDocumentTest(run.runId)).catch(() => ({ready: false}));
+    advancing = false;
+    // A newer pause/cancel must win even if the paid batch responds last.
+    if (version !== revision) {
+      if (!acting) status(true);
+      return;
+    }
+    accept(data);
+    if (auto) setTimeout(() => {
+      if (revision === version) step();
+    }, 3000);
+    else queue();
+  }
+
+  async function control(action) {
+    if (acting || el('document-' + action).disabled) return;
+    if (action === 'start' && !confirm('Run paid extraction and research for one PDF in DEV Input with NO dollar spending cap? Keep this tab open.' +
+      (review ? ' Research pauses for review after each batch of up to five contacts.' : ''))) return;
+    if (action === 'cancel' && !confirm('Cancel this report permanently? Saved results will be kept. A request already in flight can finish and incur charges.')) return;
+    revision++;
+    acting = true;
+    auto = false;
+    controls();
+    const labels = {start: 'Starting…', pause: 'Pausing…', resume: 'Resuming…', cancel: 'Cancelling…'};
+    el('document-' + action).textContent = labels[action];
+    const data = await rpc(server => action === 'start'
+      ? server.mosStartDocumentTest() : server.mosControlDocumentTest(action, run.runId)).catch(() => ({ready: false}));
+    acting = false;
+    el('document-start').textContent = 'Start report';
+    el('document-cancel').textContent = 'Cancel report';
+    accept(data, action === 'start' || action === 'resume');
+    if (auto) step();
+    if (action === 'cancel') queue();
+  }
+  for (const action of actions) el('document-' + action).onclick = () => control(action);
+  el('report-refresh').onclick = () => status(true);
+
+  function renderStorage(storage) {
+    el('storage').hidden = !storage;
+    if (!storage) return;
+    const info = [];
+    el('storage-label').textContent = storage.needsAttention ? 'Storage needs attention' : 'Storage and performance';
+    if (storage.needsAttention) info.push('Ask the MOS owner to check storage errors in Apps Script executions before changing archive settings.');
+    if (Number.isFinite(storage.contactsCells) && Number.isFinite(storage.extractionCells)) info.push('Allocated cells · Contacts ' + storage.contactsCells.toLocaleString() +
+      ' · Extraction ' + storage.extractionCells.toLocaleString());
+    if (storage.extractionMs != null) info.push('Last extraction batch ' + (storage.extractionMs / 1000).toFixed(1) + 's');
+    if (storage.researchMs != null) info.push('Last research batch ' + (storage.researchMs / 1000).toFixed(1) + 's');
+    const archive = storage.archive;
+    if (archive) info.push(archive.count + (archive.pending ? ' awaiting archive recovery' :
+      archive.mode === 'archive' ? ' archived' : ' eligible for archive'));
+    el('pickup-storage').textContent = info.join(' · ');
+  }
+
+  function renderQueue(state) {
+    const {enabled, attention, queuedCount} = state;
+    el('schedule').textContent = enabled ? 'On · 4 p.m. Eastern' : 'Off';
+    el('daily-on').hidden = enabled;
+    el('daily-off').hidden = !enabled;
+    el('pickup-queue').textContent = queuedCount + (queuedCount === 1 ? ' report waiting' : ' reports waiting');
+    el('daily-status').textContent = state.message || '';
+    el('pickup-last-result').textContent = state.lastResult || '';
+    el('retry-held').hidden = el('held').hidden = el('attention-help').hidden = !attention;
+    if (attention) {
+      el('held').textContent = attention.count + ' held';
+      const restore = ['DOCUMENT_CONTENT_CHANGED', 'QUEUED_PDF_MOVED_OR_CHANGED'].includes(attention.code);
+      el('attention-help').textContent = (restore ? 'Restore the original PDF before retrying.' :
+        'Review the failed execution and usage before retrying.') + ' Oldest report · ' + attention.code +
+        (enabled ? '' : '. Enable daily pickup to retry.');
+    }
+    renderStorage(state.storage);
+  }
+
+  const queueButtons = ['daily-on', 'daily-off', 'retry-held', 'queue-refresh'];
+  async function queue(action = 'queue-refresh') {
+    if (queueBusy || document.hidden) return;
+    if (action === 'daily-on' && !confirm('Enable automatic processing for PDFs in MOS DEV Input using the shared extraction spreadsheet and contacts database? Extraction and research use paid API calls with no spending cap.')) return;
+    if (action === 'retry-held' && !confirm('Retry the oldest held report from its saved checkpoint? Paid requests may resume with no spending cap.')) return;
+    queueBusy = true;
+    queueButtons.forEach(id => el(id).disabled = true);
+    const restore = loading(el(action), action === 'queue-refresh' ? 'Refreshing…' : 'Saving…');
+    try {
+      pickup = await rpc(server => {
+        if (action === 'queue-refresh') server.mosGetPickupStatus();
+        else if (action === 'retry-held') server.mosRetryPickupReport(pickup.attention.token);
+        else server.mosSetDailyPickup(action === 'daily-on');
+      });
+      el('pickup-error').textContent = '';
+      renderQueue(pickup);
+    } catch (error) {
+      pickup = null;
+      el('pickup-error').textContent = (error.message || 'Schedule unavailable.') + ' Refresh the queue to check.';
+      el('schedule').textContent = 'Unavailable';
+      el('pickup-queue').textContent = '';
+      el('daily-status').textContent = '';
+      el('pickup-last-result').textContent = '';
+      el('daily-on').hidden = el('daily-off').hidden = el('retry-held').hidden = true;
+      el('held').hidden = el('attention-help').hidden = el('storage').hidden = true;
+    } finally {
+      lastPickup = Date.now();
+      queueBusy = false;
+      restore();
+      queueButtons.forEach(id => el(id).disabled = !pickup && id !== 'queue-refresh');
+      el('retry-held').disabled = !pickup?.enabled || !pickup.attention?.token;
+      overview();
+    }
+    if (action !== 'queue-refresh') status(true);
+  }
+  queueButtons.forEach(id => el(id).onclick = () => queue(id));
+
+  function refresh() {
+    if (document.hidden) return;
+    if (visible('overview') || visible('reports') || blocksFixtures()) status();
+    if (Date.now() - lastPickup >= (visible('reports') ? 60000 : 120000)) queue();
+  }
+  setInterval(refresh, 15000);
+  return {refresh, blocksFixtures, advancing: () => auto || advancing || acting};
+})();
+</script>

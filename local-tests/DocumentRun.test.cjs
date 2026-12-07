@@ -194,17 +194,17 @@ test('review-each-batch pauses after five and Resume advances the same cohort',(
  t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);
 });
 
-test('daily clock snapshots two PDFs once and completes separate sessions after the browser closes', () => {
+test('daily pickup watches for PDFs only while working and processes the queue independently', () => {
   const t=rotationFixture(), {c,p}=t, timers=new Map(), order=[];
   const oldIds=t.master.rows.slice(1).map(r=>r[0]);
   const bindings=[p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID];
-  let counter=0, scans=0;
+  let counter=0, scans=0, nextDelay;
   const iter=items=>{let i=0;return {hasNext:()=>i<items.length,next:()=>items[i++]};};
   c.ScriptApp={getProjectTriggers:()=>Array.from(timers.values()), deleteTrigger:x=>timers.delete(x.getUniqueId()),
     newTrigger:handler=>({timeBased(){return this},atHour(n){assert.equal(n,16);return this},nearMinute(n){assert.equal(n,0);return this},
       inTimezone(z){assert.equal(z,'America/New_York');return this},everyDays(n){assert.equal(n,1);return this},
       everyMinutes(n){assert.equal(n,5);return this},
-      after(n){assert.ok(n>=60000);return this},create(){const id=String(++counter),trigger={getUniqueId:()=>id,getHandlerFunction:()=>handler};
+      after(n){assert.ok(n>=60000);nextDelay=n;return this},create(){const id=String(++counter),trigger={getUniqueId:()=>id,getHandlerFunction:()=>handler};
         timers.set(id,trigger);return trigger;}})};
   const reports={};
   function add(id, created = 0){
@@ -213,7 +213,6 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
       getMimeType:()=> 'application/pdf', isTrashed:()=>false,getDateCreated:()=>new Date(created),
       getParents:()=>iter([{getId:()=>parent}]),archive:()=>parent='OUTPUT',remove:()=>parent='OTHER'};
   }
-  add('B', 20);add('A', 10);add('REMOVED', 5);
   t.ctx.input.getFilesByType=()=>{scans++;return iter(Object.values(reports).filter(f=>c.mosDocumentParents_(f,'INPUT')));};
   c.SpreadsheetApp.create=()=>assert.fail('Daily pickup must reuse both spreadsheets');
   const researchBatches=[];
@@ -242,9 +241,30 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
     originalResearch();
   };
   c.mosSetDailyPickup(true);c.mosSetDailyPickup(true);
-  assert.equal(timers.size,2);assert.equal(scans,0);
-  c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});
+  assert.equal(timers.size,1);assert.equal(scans,0);
+  assert.equal(p.MOS_PICKUP_SCAN_CLOCK,undefined);
+  // Existing installations may have an idle scanner from before the upgrade.
+  c.mosPickupEnsureScanner_(c.PropertiesService.getScriptProperties());
+  const legacyScanner=p.MOS_PICKUP_SCAN_CLOCK;
+  c.mosScanPickup_({triggerUid:legacyScanner});
+  assert.equal(scans,0);
+  assert.equal(timers.size,1);
+  c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  assert.equal(scans,1);
+  assert.equal(timers.size,1);
   assert.equal(p.MOS_PICKUP_BATCH_CLOCK,undefined);
+  p.MOS_PICKUP_PDF_HELD=JSON.stringify({id:'HELD',attention:'DOCUMENT_CONTENT_CHANGED',at:1});
+  c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  assert.equal(timers.size,1);
+  assert.equal(c.mosGetPickupStatus().attention.count,1);
+  delete p.MOS_PICKUP_PDF_HELD;
+  add('B', 20);add('A', 10);add('REMOVED', 5);
+  c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  assert.equal(nextDelay,60000);
+  assert.equal(timers.size,3);
+  const scanner=p.MOS_PICKUP_SCAN_CLOCK;
+  c.mosScanPickup_({triggerUid:legacyScanner});
+  assert.equal(scans,3);
   p.MOS_PICKUP_STATUS='Processing confidential.pdf';
   p.MOS_PICKUP_LAST_RESULT='confidential.pdf: Report complete.';
   assert.deepEqual(JSON.parse(JSON.stringify(c.mosGetPickupStatus())),{enabled:true,message:'Processing a report.',
@@ -252,12 +272,15 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.deepEqual(Array.from(c.mosPickupEntries_(p),entry=>entry.id),['REMOVED','A','B']);
   reports.REMOVED.remove();
   delete t.files.REMOVED;
-  c.mosScanPickup_({triggerUid:p.MOS_PICKUP_SCAN_CLOCK});
-  assert.equal(p.MOS_PICKUP_PDF_REMOVED,undefined);
   add('COPY',15);
   add('BROKEN',12);
   add('CANCEL',7);
-  c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
+  const firstTicket=p.MOS_PICKUP_BATCH_CLOCK;
+  c.mosScanPickup_({triggerUid:scanner});
+  assert.equal(p.MOS_PICKUP_PDF_REMOVED,undefined);
+  assert.ok(p.MOS_PICKUP_PDF_COPY);
+  assert.equal(p.MOS_PICKUP_BATCH_CLOCK,firstTicket);
+  assert.equal(scans,4);
   const step = c.mosPickupStep_;
   c.mosPickupStep_ = () => { throw Error('LOCK_BUSY_RETRYABLE'); };
   for (const retries of [1,2]) {
@@ -267,14 +290,25 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   }
   c.mosPickupStep_ = step;
   c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  assert.equal(nextDelay,60000);
   const cancelledRun = c.mosDocumentRead_();
   assert.equal(cancelledRun.documentId, 'CANCEL');
   // A paused pickup has no successor. Cancellation must restart the queue once.
   c.mosControlDocumentTest('pause', cancelledRun.runId);
+  c.mosScanPickup_({triggerUid:scanner});
+  assert.equal(p.MOS_PICKUP_SCAN_CLOCK,undefined);
   c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.equal(p.MOS_PICKUP_BATCH_CLOCK, undefined);
+  assert.equal(timers.size,1);
+  assert.equal(c.mosControlDocumentTest('resume', cancelledRun.runId).run.state, 'RUNNING');
+  assert.equal(timers.size,3);
+  c.mosControlDocumentTest('pause', cancelledRun.runId);
+  c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  assert.equal(timers.size,1);
   assert.equal(c.mosControlDocumentTest('cancel', cancelledRun.runId).run.state, 'CANCELLED');
   assert.ok(p.MOS_PICKUP_BATCH_CLOCK);
+  const activeScanner=p.MOS_PICKUP_SCAN_CLOCK;
+  assert.ok(activeScanner);
   add('LATE');
   for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<20;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.deepEqual(order,['extract A','research A','extract B','research B'],JSON.stringify(p.MOS_PICKUP_STATUS));
@@ -282,7 +316,12 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.equal(held.attention,'DOCUMENT_CONTENT_CHANGED');
   assert.equal(held.checkpoint.documentId,'BROKEN');
   assert.equal(c.mosGetPickupStatus().attention.count,1);
-  assert.ok(scans>=3);assert.equal(timers.size,2);assert.equal(t.archives(),0);
+  assert.equal(timers.size,1);assert.equal(t.archives(),0);
+  assert.equal(p.MOS_PICKUP_SCAN_CLOCK,undefined);
+  const finishedScans=scans;
+  c.mosScanPickup_({triggerUid:activeScanner});
+  assert.equal(scans,finishedScans);
+  assert.equal(p.MOS_PICKUP_PDF_LATE,undefined);
   assert.deepEqual([p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID],bindings);
   assert.deepEqual(t.master.rows.slice(1,1+oldIds.length).map(r=>r[0]),oldIds);
   assert.equal(t.master.getLastRow(),oldIds.length+4);
@@ -300,11 +339,13 @@ test('daily clock snapshots two PDFs once and completes separate sessions after 
   assert.ok(c.mosDocumentParents_(reports.LATE,'INPUT'));
   assert.throws(()=>c.mosRetryPickupReport('stale-token'), /REFRESH_QUEUE_BEFORE_RETRY/);
   c.mosRetryPickupReport(held.requestId);
+  assert.equal(timers.size,3);
   c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.equal(JSON.parse(p.MOS_PICKUP_PDF_BROKEN).checkpoint.runId, held.checkpoint.runId);
   assert.equal(c.mosGetPickupStatus().attention.count,1);
   c.mosDailyPickup_({triggerUid:p.MOS_PICKUP_DAILY_CLOCK});
   assert.equal(p.MOS_PICKUP_PDF_CANCEL, undefined);
+  assert.ok(p.MOS_PICKUP_PDF_LATE);
   const old=p.MOS_PICKUP_BATCH_CLOCK;c.mosSetDailyPickup(false);c.mosPickupBatch_({triggerUid:old});
   assert.equal(timers.size,0);assert.equal(order.length,4);
 });

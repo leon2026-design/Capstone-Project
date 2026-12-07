@@ -142,12 +142,20 @@ test('offline exception is generic and secret-free', () => {
   assert.ok(!JSON.stringify(result).includes('confidential-exception'));
 });
 test('HTML service serves static setup and browser renders with textContent', () => {
-  const t = fixture();let file;
-  t.c.ScriptApp = {getService: () => ({getUrl: () => 'https://script.google.com/macros/s/test/exec'})};
-  t.c.HtmlService = {createTemplateFromFile: name => {file = name;return {evaluate: () => ({setTitle: title => ({title})})};}};
-  assert.ok(t.c.doGet().title.includes('DEV'));assert.equal(file, 'Index');
-  assert.ok(t.c.doGet({parameter:{workflow:'mlc'}}).title.includes('MLC Works'));assert.equal(file, 'MlcDevPage');
-  const html = fs.readFileSync(path.join(__dirname, '../test-console/Index.html'), 'utf8');
+  const t = fixture();
+  let template;
+  t.c.HtmlService = {createTemplateFromFile: name => {
+    assert.equal(name, 'Index');
+    template = {evaluate: () => ({setTitle: title => ({addMetaTag: () => ({title})})})};
+    return template;
+  }};
+  assert.ok(t.c.doGet().title.includes('DEV'));
+  assert.equal(template.initialView, 'overview');
+  assert.ok(t.c.doGet({parameter:{workflow:'mlc'}}).title.includes('MLC Works'));
+  assert.equal(template.initialView, 'mlc');
+  t.c.doGet({parameter:{workflow:'../Config'}});
+  assert.equal(template.initialView, 'overview');
+  const html = require('../scripts/preview-mos-console.cjs').renderConsole();
   assert.ok(html.includes('textContent'));assert.ok(!html.includes('innerHTML'));
   assert.ok(html.includes("mosRunWorkflow('offline.demo')"));
 });

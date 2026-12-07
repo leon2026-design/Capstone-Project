@@ -1,0 +1,209 @@
+<section id="developer" hidden>
+  <header class="row">
+    <h1 tabindex="-1">Developer tools</h1>
+    <div class="actions">
+      <button id="demo">Run offline demo</button>
+      <button id="refresh">Refresh status</button>
+    </div>
+  </header>
+  <details class="panel" id="demo-panel" hidden>
+    <summary>Offline demonstration result</summary>
+    <pre id="result"></pre>
+  </details>
+  <div class="panel">
+    <div class="row">
+      <h2>Verification checks</h2>
+      <div class="actions">
+        <label for="mode">Test depth</label>
+        <select id="mode">
+          <option value="quick">Quick · Chromium</option>
+          <option value="full">Full · three browsers</option>
+        </select>
+        <button class="primary" id="integrated" disabled>Run both</button>
+      </div>
+    </div>
+    <p>Fixture checks only. Both suites run independently. Production Mediabase submissions remain disabled.</p>
+    <div class="columns">
+      <div>
+        <h3>Marketing</h3>
+        <p>Report import, duplicate detection and DJ identity checks.</p>
+        <button id="market" disabled>Run Marketing checks</button>
+      </div>
+      <div>
+        <h3>Audio / Mediabase</h3>
+        <p>Audio preservation, approvals and mock submissions.</p>
+        <button id="audio" disabled>Run audio checks</button>
+      </div>
+    </div>
+    <p id="worker" role="status">Checking test worker…</p>
+    <p id="message" role="status"></p>
+    <p id="bridge-error" class="error" role="alert"></p>
+  </div>
+  <div>
+    <h2>Test run history</h2>
+    <p>Keep this view open to dispatch queued jobs. Running jobs continue in the background.</p>
+  </div>
+  <div id="jobs" class="folds"></div>
+  <details class="panel">
+    <summary>Development configuration</summary>
+    <p id="readiness" role="status"></p>
+    <ul id="checks"></ul>
+    <h3>Workflow capabilities</h3>
+    <ul id="workflows"></ul>
+  </details>
+</section>
+<script>
+const developer = (() => {
+  const suites = {market: 'Marketing', audio: 'Audio / Mediabase', integrated: 'Marketing and audio'};
+  const pending = new Map(), sending = new Set();
+  let ready = false, checking = false, refreshing = false, activeJobs = false, lastRead = 0;
+  let blocked = false, reload = false;
+
+  function buttons() {
+    for (const id of Object.keys(suites)) {
+      el(id).disabled = !ready || reports.blocksFixtures() || sending.has(id);
+    }
+  }
+
+  function results(card, result) {
+    append(card, 'p', 'Worker-reported fixture results · 0 paid API calls · 0 production writes');
+    const table = append(append(card, 'div', '', 'tablewrap'), 'table', '');
+    const headings = ['Check', 'Status', 'Unique cases', 'Executions', 'Passed', 'Failed', 'Skipped'];
+    const header = table.createTHead().insertRow();
+    headings.forEach(label => append(header, 'th', label));
+    const body = table.createTBody();
+    for (const check of result.checks) {
+      const row = body.insertRow(), counts = check.counts || {};
+      const values = [check.code, check.status, counts.uniqueCases, counts.executions ?? counts.reportedTests,
+        counts.passed, counts.failed, counts.skipped];
+      values.forEach((value, index) => {
+        const cell = row.insertCell();
+        cell.dataset.label = headings[index];
+        cell.textContent = value ?? '—';
+      });
+    }
+    if (result.connections?.length) append(card, 'p', 'Cross-agent handoff is unimplemented. The suites ran independently.');
+    append(card, 'small', 'Node TAP totals include legacy file tests. Browser executions are separate from unique source cases.');
+  }
+
+  function renderJobs(jobs) {
+    const list = el('jobs');
+    const open = new Set([...list.querySelectorAll('details[open]')].map(card => card.dataset.job));
+    const focused = document.activeElement.closest('#jobs details')?.dataset.job;
+    list.replaceChildren();
+    if (!jobs.length) append(list, 'p', 'No test requests yet.', 'panel');
+    for (const job of jobs) {
+      const card = append(list, 'details', '');
+      card.dataset.job = job.jobId;
+      card.open = open.has(job.jobId);
+      const summary = append(card, 'summary', suites[job.workflow] + ' · ' + job.mode);
+      const tone = job.state === 'PASSED' ? 'good' : job.stale || ['FAILED', 'PARTIAL', 'BLOCKED'].includes(job.state) ? 'warning' : '';
+      append(summary, 'span', job.state + (job.stale ? ' · Stale' : ''), 'tag ' + tone);
+      append(summary, 'small', '  ' + new Date(job.createdAt).toLocaleString());
+      if (focused === job.jobId) summary.focus({preventScroll: true});
+      append(card, 'p', job.stage + ' · Job ' + job.jobId);
+      if (job.stale) append(card, 'p', 'Progress is stale. Inspect the worker before starting another run.', 'error');
+      if (job.result) results(card, job.result);
+      if (job.resultError) append(card, 'p', 'Result unavailable or invalid. Inspect the worker and refresh.', 'error');
+    }
+  }
+
+  async function dashboard() {
+    if (!visible('developer') || reports.blocksFixtures()) return;
+    if (checking) {
+      reload = true;
+      return;
+    }
+    checking = true;
+    try {
+      const data = await rpc(server => server.mosGetTestDashboard());
+      if (reports.blocksFixtures()) return;
+      ready = data.ready && !data.suspended;
+      el('bridge-error').textContent = '';
+      el('worker').textContent = data.suspended ? 'Fixture dispatcher suspended while the document run is unfinished.'
+        : !ready ? 'Bridge setup or authorization required.'
+        : data.workerOnline ? 'DEV worker online. Tests can run.' : 'DEV worker offline. Requests stay queued until it starts.';
+      activeJobs = data.jobs.some(job => ['QUEUED', 'DISPATCHED', 'RUNNING'].includes(job.state));
+      if (ready) renderJobs(data.jobs);
+      else el('jobs').replaceChildren();
+    } catch {
+      ready = false;
+      el('worker').textContent = 'Worker status unavailable.';
+      el('bridge-error').textContent = 'Check mosConfigureTestBridge and authorize Drive access in the DEV editor, then refresh.';
+    } finally {
+      checking = false;
+      lastRead = Date.now();
+      buttons();
+      if (reload) {
+        reload = false;
+        dashboard();
+      }
+    }
+  }
+
+  async function refresh() {
+    if (refreshing) return;
+    refreshing = true;
+    const restore = loading(el('refresh'), 'Refreshing…');
+    const setup = rpc(server => server.mosGetSetupStatus()).then(data => {
+      el('readiness').textContent = data.configuration.ready ? 'Development resources ready.' : 'Development resources need attention.';
+      el('checks').replaceChildren();
+      el('workflows').replaceChildren();
+      for (const item of data.configuration.checks) append(el('checks'), 'li', (item.ok ? 'Pass · ' : 'Check · ') + item.code);
+      for (const item of data.workflows) append(el('workflows'), 'li', item.title + ' · ' + (item.enabled ? item.mode : 'disabled'));
+    }).catch(() => el('readiness').textContent = 'Setup unavailable. Check authorization and refresh.');
+    await Promise.all([setup, dashboard()]);
+    refreshing = false;
+    restore();
+  }
+
+  for (const id of Object.keys(suites)) {
+    el(id).onclick = async () => {
+      const mode = el('mode').value, key = id + ':' + mode;
+      if (!pending.has(key)) pending.set(key, crypto.randomUUID());
+      sending.add(id);
+      const restore = loading(el(id), 'Saving…');
+      try {
+        const data = await rpc(server => server.mosQueueTest(id, mode, pending.get(key)));
+        if (data.ok) pending.delete(key);
+        el('message').textContent = data.ok ? 'Test request saved. Progress will update below.' : 'Request declined · ' + data.code;
+        dashboard();
+      } catch {
+        el('message').textContent = 'Request status unknown. Refresh and check history before retrying.';
+      } finally {
+        sending.delete(id);
+        restore();
+        buttons();
+      }
+    };
+  }
+  el('refresh').onclick = refresh;
+  el('demo').onclick = async () => {
+    const restore = loading(el('demo'), 'Running demo…');
+    try {
+      const result = await rpc(server => server.mosRunWorkflow('offline.demo'));
+      el('result').textContent = JSON.stringify(result, null, 2);
+    } catch {
+      el('result').textContent = 'Offline demo unavailable. Check authorization and try again.';
+    } finally {
+      el('demo-panel').hidden = false;
+      el('demo-panel').open = true;
+      restore();
+    }
+  };
+  function reportChanged() {
+    const previous = blocked;
+    blocked = reports.blocksFixtures();
+    if (blocked) {
+      ready = false;
+      el('worker').textContent = 'Fixture dispatcher suspended while the document run is unfinished.';
+      buttons();
+    } else if (previous) dashboard();
+  }
+  function poll() {
+    if (!checking && Date.now() - lastRead >= (activeJobs ? 15000 : 120000)) dashboard();
+  }
+  setInterval(poll, 15000);
+  return {refresh, reportChanged, poll};
+})();
+</script>

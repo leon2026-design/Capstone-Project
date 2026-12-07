@@ -1,167 +1,145 @@
-<!DOCTYPE html>
-<html><head><base target="_top"><meta name="viewport" content="width=device-width, initial-scale=1"><style>
-body{font:16px system-ui,sans-serif;max-width:1050px;margin:32px auto;padding:0 20px;color:#172b4d}button,select{padding:10px 14px;margin:6px 8px 6px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f4f5f7;padding:16px}.notice{padding:16px;background:#fff4d6}.services{display:flex;gap:16px;flex-wrap:wrap}.service,.job{border:1px solid #dce1e8;padding:18px;margin:12px 0;border-radius:8px}.service{flex:1;min-width:250px}button:disabled{opacity:.5}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:8px;border-bottom:1px solid #eee} .tablewrap{overflow:auto}li{margin:6px 0}.state{font-weight:700}details{margin:18px 0}
-</style></head><body>
-<h1>Music Operations Suite</h1><h2>Development Test Console</h2>
-<p class="notice">Marketing processes real PDFs in the approved DEV folders. Extraction and research are paid and have no dollar cap. Each research batch processes up to five contacts. In this console, production Mediabase submissions remain disabled.</p>
-<section class="service"><h2>Marketing report</h2>
-<p>Place exactly one PDF in MOS DEV Input. Start imports that report, archives it after import, then researches all eligible imported contacts. Candidates still require human review.</p>
-<button id="document-start" disabled>Start full document test</button><button id="document-pause" disabled>Pause</button><button id="document-resume" disabled>Resume</button><button id="document-cancel" disabled>Cancel report</button>
-<p id="document-status" role="status">Checking real-document configuration…</p><progress id="document-progress" value="0" max="1"></progress><pre id="document-usage">No document run yet.</pre>
-<p>Daily pickup runs in the background. For a manual test, keep this page open or use Resume when you return. Cancel ends the report and keeps saved results. A request already in flight may finish and incur charges.</p></section>
-<section class="service"><h2>Daily report pickup</h2>
-<p>Drop PDFs into MOS DEV Input. The queue refreshes about every five minutes. Processing starts around 4 p.m. Eastern and runs one report at a time using the shared spreadsheets.</p>
-<button id="daily-on" disabled>Enable daily pickup at 4 p.m.</button><button id="daily-off" disabled>Turn off automation</button>
-<p id="daily-status" role="status">Reading schedule…</p>
-<p id="pickup-last-result"></p>
-<button id="queue-refresh">Refresh queue</button><p id="pickup-queue" role="status"></p>
-<p id="attention-help" hidden></p><button id="retry-held" hidden>Retry oldest held report</button>
-<p id="pickup-storage" hidden></p></section>
-<section class="service"><h2>MLC Works</h2>
-<p>Test existing-work decisions and prepare a fictional bulk registration workbook.</p>
-<p><a id="mlc-dev" href="<?= appUrl ?>?workflow=mlc" target="_top">Open MLC bulk registration test</a></p>
-</section>
-<section class="service"><h2>Mediabase</h2>
-<p>Open the local audio tool to choose a recording, review its metadata and declarations, and preview the prepared form.</p>
-<p><a id="audio-intake" href="http://127.0.0.1:4318/#from-console" target="_top">Open real audio intake</a></p>
-<p>On a Windows computer with audio intake set up, the tool starts when you sign in.</p>
-<details><summary>Audio intake connection help</summary><p><a href="http://127.0.0.1:4318/ready" target="_blank" rel="noopener">Check this computer’s audio service</a>. If the new tab cannot connect, run MOS Audio Intake from your Windows Startup folder and reopen the link.</p></details>
-</section>
-<details id="developer-tests"><summary>Developer regression checks (fixtures)</summary>
-<p id="readiness" role="status">Checking development setup…</p><p id="worker" role="status">Checking test worker…</p>
-<label for="mode">Test depth </label><select id="mode"><option value="quick">Quick — focused fixtures, Chromium</option><option value="full">Full — complete suites, three browsers</option></select>
-<div class="services"><section class="service"><h2>Marketing</h2><p>Report import, field mapping, duplicates, DJ identities, profile evidence and recommendation checks.</p><button id="market" disabled>Run Marketing tests</button></section>
-<section class="service"><h2>Audio / Mediabase</h2><p>Audio and tag preservation, approval, journaled recovery, mock submission and duplicate prevention.</p><button id="audio" disabled>Run Audio / Mediabase tests</button></section></div>
-<details><summary>Combined check</summary><p>Runs both independent suites. A cross-agent handoff remains unimplemented.</p><button id="integrated" disabled>Run both test suites</button></details>
-<button id="refresh">Refresh status</button><button id="demo">Run offline demo</button>
-<p id="message" role="status"></p><h2>Test runs</h2><p>Jobs and results are saved in the shared Drive bridge folder. Queued jobs need an online DEV worker and this page open for dispatch. Running jobs continue if you close the page.</p><div id="jobs" aria-live="polite">No test jobs loaded.</div>
-<details><summary>Development configuration</summary><ul id="checks"></ul><h3>Other workflow capabilities</h3><ul id="workflows"></ul></details>
-<details><summary>Offline demonstration result</summary><pre id="result">No offline demo run yet.</pre></details>
-</details>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Operations Suite</title>
+  <?!= mosView_('ConsoleStyles') ?>
+</head>
+<body data-initial="<?= initialView ?>">
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path stroke-width="3" d="M5 20V10m7 10V4m7 16v-7"/></symbol>
+  <symbol id="radio" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M4 7l14-5M3 11h18M7 15h3m-3 3h3"/><circle cx="16.5" cy="16" r="2"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M3 6v15h15M7 3h14v14H7zM15 12V6h3"/><circle cx="13.5" cy="12" r="1.5"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="M8 6l-6 6 6 6m8-12 6 6-6 6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+</svg>
+<aside>
+  <div class="brand">
+    <div><strong>MOS</strong><span>Music Operations Suite</span></div>
+    <button id="menu" aria-expanded="false" aria-controls="navigation">Menu</button>
+  </div>
+  <nav id="navigation" aria-label="Main">
+    <button data-view="overview"><svg aria-hidden="true"><use href="#grid"/></svg>Overview</button>
+    <button data-view="reports"><svg aria-hidden="true"><use href="#chart"/></svg>Reports
+      <span id="nav-count" hidden></span>
+    </button>
+    <a id="audio-intake" href="http://127.0.0.1:4318/#from-console" target="_top"><svg aria-hidden="true"><use href="#radio"/></svg>Mediabase</a>
+    <button data-view="mlc"><svg aria-hidden="true"><use href="#music"/></svg>MLC Works</button>
+    <button data-view="developer"><svg aria-hidden="true"><use href="#code"/></svg>Developer tools</button>
+  </nav>
+</aside>
 <script>
-const el=id=>document.getElementById(id), ids=['market','audio','integrated'], submitting=new Set(), pending={};
-let bridgeReady=false,polling=false;
-function buttons(){ids.forEach(id=>el(id).disabled=!bridgeReady||submitting.has(id));}
-function fail(){el('message').textContent='Unable to read the test bridge. Run mosConfigureTestBridge in the DEV editor and authorize the requested Drive access.';polling=false;el('refresh').disabled=false;el('demo').disabled=false;buttons();}
-function list(id,items,label){el(id).replaceChildren();items.forEach(item=>{const li=document.createElement('li');li.textContent=label(item);el(id).appendChild(li);});}
-function text(parent,tag,value){const node=document.createElement(tag);node.textContent=value;parent.appendChild(node);return node;}
-function renderJobs(jobs){el('jobs').replaceChildren();if(!jobs.length){text(el('jobs'),'p','No test requests yet. Choose a service above.');return;}
-for(const job of jobs){const card=document.createElement('section');card.className='job';text(card,'h3',(job.workflow==='market'?'Marketing':job.workflow==='audio'?'Audio / Mediabase':'Both test suites')+' — '+job.mode);text(card,'p',job.state+' · '+job.stage+(job.stale?' · Progress is stale; inspect the worker before starting another run.':''));text(card,'small','Job '+job.jobId+' · '+new Date(job.createdAt).toLocaleString());
-if(job.result){text(card,'p','Worker-reported fixture results · paid API calls: 0 · production writes: 0');const wrap=document.createElement('div');wrap.className='tablewrap';const table=document.createElement('table'),head=document.createElement('tr');['Check','Status','Unique cases','Executions','Passed','Failed','Skipped'].forEach(v=>text(head,'th',v));table.appendChild(head);
-for(const c of job.result.checks){const row=document.createElement('tr'),n=c.counts||{};[c.code,c.status,n.uniqueCases??'not recorded',n.executions??n.reportedTests??'not recorded',n.passed??'—',n.failed??'—',n.skipped??'—'].forEach(v=>text(row,'td',String(v)));table.appendChild(row);}wrap.appendChild(table);card.appendChild(wrap);if(job.result.connections?.length)text(card,'p','Cross-agent handoff: not implemented. Both suites were tested independently.');text(card,'small','Node TAP totals include legacy file tests. Browser executions are separate from unique source cases.');}
-if(job.resultError)text(card,'p','Result is unavailable or did not pass the result-contract checks.');el('jobs').appendChild(card);}}
-function dashboard(){if(polling||!el('developer-tests').open||documentBlocksFixtures(documentRun))return;polling=true;google.script.run.withSuccessHandler(data=>{polling=false;bridgeReady=data.ready;el('worker').textContent=data.suspended?'Fixture dispatcher suspended while the document run is unfinished.':!data.ready?'Bridge setup or authorization required.':data.workerOnline?'DEV worker online. Tests can run.':'DEV worker offline. Requests remain queued until it starts.';buttons();renderJobs(data.jobs);el('refresh').disabled=false;}).withFailureHandler(fail).mosGetTestDashboard();}
-function refresh(){el('refresh').disabled=true;google.script.run.withSuccessHandler(data=>{el('readiness').textContent=data.configuration.ready?'Development resources ready.':'Development resource checks need attention.';list('checks',data.configuration.checks,c=>(c.ok?'PASS: ':'CHECK: ')+c.code);list('workflows',data.workflows,w=>w.title+' — '+(w.mode==='worker'?'test-worker queue':w.enabled?'offline demonstration':'not enabled for live execution'));dashboard();}).withFailureHandler(fail).mosGetSetupStatus();}
-ids.forEach(id=>el(id).addEventListener('click',()=>{const mode=el('mode').value,key=id+':'+mode;pending[key] ||= crypto.randomUUID();submitting.add(id);buttons();el('message').textContent='Saving test request…';google.script.run.withSuccessHandler(data=>{submitting.delete(id);buttons();if(data.ok){delete pending[key];el('message').textContent='Test request saved. Progress will update below.';}else el('message').textContent='Request was not accepted: '+data.code;dashboard();}).withFailureHandler(()=>{submitting.delete(id);fail();}).mosQueueTest(id,mode,pending[key]);}));
-el('refresh').addEventListener('click',refresh);el('demo').addEventListener('click',()=>{el('demo').disabled=true;google.script.run.withSuccessHandler(result=>{el('result').textContent=JSON.stringify(result,null,2);el('demo').disabled=false;}).withFailureHandler(fail).mosRunWorkflow('offline.demo');});
-el('developer-tests').addEventListener('toggle',()=>{if(el('developer-tests').open)refresh();});
-setInterval(()=>{if(!document.hidden)dashboard();},15000);
-// Independent Apps Script document controller; the Node fixture worker is not involved.
-let documentRun=null, documentBusy=false, documentAuto=false, documentChecking=false, documentReviewEachBatch=false, documentCancelling=false;
-const documentTerminal=run=>run?.state==='COMPLETE'||run?.state==='CANCELLED';
-const documentBlocksFixtures=run=>!!run&&(!documentTerminal(run)||run.busy);
-function documentRender(data){
-  const run=data.run;
-  if(documentRun?.state==='CANCELLED'&&run?.runId===documentRun.runId&&run.state!=='CANCELLED')return;
-  documentRun=run||null;
-  documentReviewEachBatch=!!(run?.reviewEachBatch||data.settings?.reviewEachBatch);
-  el('document-resume').textContent=documentReviewEachBatch?'Continue next batch':'Resume';
-  if(documentBlocksFixtures(run)){bridgeReady=false;buttons();el('worker').textContent='Fixture dispatcher suspended while the document run is unfinished.';}
-  el('document-start').disabled=!data.ready||!!run;
-  el('document-pause').textContent=run?.phase==='EXTRACTION'?'Pause extraction':run?.phase==='RESEARCH'?'Pause research':'Pause';
-  el('document-pause').disabled=documentCancelling||!run||run.state!=='RUNNING'||run.code==='PAUSE_REQUESTED_WAITING_FOR_BATCH';
-  el('document-resume').disabled=documentCancelling||!run||documentTerminal(run)||run.busy||documentBusy;
-  el('document-cancel').disabled=documentCancelling||!run||documentTerminal(run);
-  if(!data.ready){el('document-status').textContent='Document status unavailable: '+data.code;return;}
-  if(!run){el('document-status').textContent='Ready for one document. No dollar cap. '+(documentReviewEachBatch?'Research pauses after each batch of up to five contacts. ':'')+'Click Start to authorize paid extraction and research.';return;}
-  const notes={
-    PAUSE_REQUESTED_WAITING_FOR_BATCH:'Pausing after this batch.',
-    PAUSED_BY_USER:'Paused. Resume when ready.',
-    DOCUMENT_CANCELLED_BY_USER:run.busy?'Cancelling. Any request in flight can finish.':'Cancelled. Saved results are kept.',
-    SHEET_CAPACITY_FAILED:'Google Sheets could not add the required space. Check the workbook capacity and permissions, then resume.',
-    DUPLICATE_REPORT_SKIPPED:'Duplicate report skipped.',
-    REMOVED_BEFORE_EXTRACTION:'Report removed before extraction.',
-    DOCUMENT_CONTENT_CHANGED:'Restore the original report before resuming. Upload any revised report as a new PDF.',
-    QUEUED_PDF_MOVED_OR_CHANGED:'Restore the report to its expected folder, then resume.',
-    EXTRACTION_SECTION_FAILED:'A report section needs review. Check Apps Script executions for details.'
-  };
-  const state=run.state==='CANCELLED'&&run.busy?'CANCELLING':run.state;
-  el('document-status').textContent=run.documentName+' · '+state+' · '+run.phase+' · '+run.contactsImported+' contacts imported · '+run.contactsResearched+' / '+run.eligibleContacts+' eligible contacts processed · '+run.excludedContacts+' policy/identity exclusions · '+run.candidates+' candidates awaiting review'+(run.code?' · '+(notes[run.code]||run.code):'');
-  const p=el('document-progress');p.max=run.phase==='EXTRACTION'?(run.sectionsTotal||1):(run.eligibleContacts||1);p.value=run.phase==='EXTRACTION'?(run.sectionsDone||0):run.contactsResearched;
-  const u=run.usage;el('document-usage').textContent=JSON.stringify({requests:u.requests,inputTokens:u.inputTokens,outputTokens:u.outputTokens,reasoningTokens:u.reasoningTokens,webSearchCalls:u.webSearchCalls,unknownUsageRequests:u.unknownUsageRequests,estimatedUSD:u.estimatedUsd===null?'Unavailable — configure rates; reconcile unknown usage with provider billing':u.estimatedUsd,costStatus:u.costStatus,imported:run.imported,archived:run.archived,platformJobs:run.platformJobs,contactsSpreadsheet:run.contactsUrl,extractionSpreadsheet:run.extractionUrl},null,2);
-  if(run.state!=='RUNNING'||run.scheduled)documentAuto=false;
-}
-function documentFail(){documentBusy=false;documentChecking=false;documentAuto=false;documentCancelling=false;el('document-status').textContent='Connection interrupted. The current batch may still be running. Check its status before taking another action.';}
-function documentStep(){if(!documentAuto||documentBusy||!documentRun||documentRun.state!=='RUNNING')return;documentBusy=true;
-  google.script.run.withSuccessHandler(data=>{documentBusy=false;documentRender(data);if(documentAuto)setTimeout(documentStep,3000);}).withFailureHandler(documentFail).mosAdvanceDocumentTest(documentRun.runId);
-}
-function documentStatus(){if(documentChecking||document.hidden)return;documentChecking=true;google.script.run.withSuccessHandler(data=>{documentChecking=false;documentRender(data);}).withFailureHandler(documentFail).mosGetDocumentStatus();}
-el('document-start').addEventListener('click',()=>{if(!confirm('Run paid extraction and research for the single PDF in DEV Input with NO dollar spending cap? '+(documentReviewEachBatch?'Research will pause after each batch of up to five contacts for your review.':'')))return;el('document-start').disabled=true;google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosStartDocumentTest();});
-el('document-pause').addEventListener('click',()=>{documentAuto=false;google.script.run.withSuccessHandler(documentRender).withFailureHandler(documentFail).mosControlDocumentTest('pause',documentRun?.runId);});
-el('document-resume').addEventListener('click',()=>{google.script.run.withSuccessHandler(data=>{documentRender(data);documentAuto=data.ready&&!!data.run&&!data.run.scheduled&&data.run.state==='RUNNING';documentStep();}).withFailureHandler(documentFail).mosControlDocumentTest('resume',documentRun?.runId);});
-el('document-cancel').addEventListener('click',()=>{
-  if(!documentRun||!confirm('Cancel this report permanently? Saved results will be kept. A request already in flight can finish.'))return;
-  documentAuto=false;
-  documentCancelling=true;
-  for(const action of ['pause','resume','cancel'])el('document-'+action).disabled=true;
-  google.script.run.withSuccessHandler(data=>{documentCancelling=false;documentRender(data);refreshPickup();})
-    .withFailureHandler(documentFail).mosControlDocumentTest('cancel',documentRun.runId);
-});
-documentStatus();setInterval(documentStatus,15000);
-let pickupChecking = false;
-el('retry-held').onclick = () => {
-  if (confirm('Retry the oldest held report from its saved checkpoint? Paid requests may resume.')) {
-    pickupRpc().mosRetryPickupReport(el('retry-held').dataset.token);
+  const el = id => document.getElementById(id);
+  const visible = id => !el(id).hidden && !document.hidden;
+  function append(parent, tag, value, className = '') {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    node.className = className;
+    parent.append(node);
+    return node;
   }
-};
-function pickupRpc() {
-  pickupChecking = true;
-  el('daily-on').disabled = el('daily-off').disabled = true;
-  return google.script.run.withSuccessHandler(state => {
-    pickupChecking = false;
-    el('daily-on').disabled = state.enabled;
-    el('daily-off').disabled = !state.enabled;
-    el('daily-status').textContent = (state.enabled ? 'Daily pickup is on. ' : 'Daily pickup is off. ') + state.message;
-    el('pickup-last-result').textContent = state.lastResult || '';
-    const attention = state.attention;
-    el('retry-held').hidden = el('attention-help').hidden = !attention;
-    if (attention) {
-      el('retry-held').dataset.token = attention.token;
-      el('retry-held').disabled = !state.enabled;
-      const action = ['DOCUMENT_CONTENT_CHANGED','QUEUED_PDF_MOVED_OR_CHANGED'].includes(attention.code)
-        ? 'Restore the original PDF before retrying.' : 'Review the failed execution and usage before retrying.';
-      el('attention-help').textContent = attention.count + ' held for review. Oldest report: ' + attention.code + '. ' + action;
+  function rpc(send) {
+    return new Promise((resolve, reject) => {
+      send(google.script.run.withSuccessHandler(resolve).withFailureHandler(reject));
+    });
+  }
+  function loading(button, label) {
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = label;
+    return () => {
+      button.textContent = original;
+      button.disabled = false;
+    };
+  }
+  function sheetLink(link, url) {
+    link.hidden = !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(url);
+    if (!link.hidden) link.href = url;
+    else link.removeAttribute('href');
+  }
+</script>
+<main>
+  <button id="back-overview" class="link" data-view="overview" hidden>
+    <svg aria-hidden="true"><use href="#arrow"/></svg>Back to Overview
+  </button>
+  <section id="overview" hidden>
+    <h1 tabindex="-1">Overview</h1>
+    <div id="alert" class="panel row" hidden>
+      <span id="overview-alert" role="status"></span>
+      <button class="link" data-view="reports">Review in Reports</button>
+    </div>
+    <div class="workflows">
+      <div class="workflow">
+        <svg aria-hidden="true"><use href="#chart"/></svg>
+        <div><h2>Reports</h2><p id="queue-summary">Checking the queue…</p></div>
+        <button class="link" data-view="reports">Open reports <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+      <div class="workflow">
+        <svg aria-hidden="true"><use href="#radio"/></svg>
+        <div><h2>Mediabase</h2><p>Inspect a recording and review its release details.</p></div>
+        <a class="link" href="http://127.0.0.1:4318/#from-console" target="_top">Choose audio <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="workflow">
+        <svg aria-hidden="true"><use href="#music"/></svg>
+        <div><h2>MLC Works</h2><p>Review lookup decisions and prepare a workbook.</p></div>
+        <button class="link" data-view="mlc">Open works <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+    </div>
+    <details class="help">
+      <summary>Audio intake connection help</summary>
+      <p><a href="http://127.0.0.1:4318/ready" target="_blank" rel="noopener">Check this computer’s audio service</a>.
+        If it’s unavailable, run MOS Audio Intake from your Windows Startup folder and try again.
+        The helper opens in this tab. Production Mediabase submissions are disabled.</p>
+    </details>
+  </section>
+  <?!= mosView_('ReportsView') ?>
+  <?!= mosView_('MlcDevPage') ?>
+  <?!= mosView_('DeveloperView') ?>
+</main>
+<script>
+  function menu(open) {
+    el('menu').setAttribute('aria-expanded', String(open));
+    el('navigation').classList.toggle('open', open);
+  }
+  el('menu').onclick = () => menu(el('menu').getAttribute('aria-expanded') !== 'true');
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && el('navigation').classList.contains('open')) {
+      menu(false);
+      el('menu').focus();
     }
-    const count = state.queuedCount || 0;
-    el('pickup-queue').textContent = count + (count === 1 ? ' report waiting' : ' reports waiting');
-    const storage = state.storage;
-    const storageStatus = el('pickup-storage');
-    storageStatus.hidden = !storage;
-    if (storage) {
-      const cells = value => Number(value).toLocaleString();
-      const archive = storage.archive;
-      const totals = Number.isFinite(storage.contactsCells) && Number.isFinite(storage.extractionCells)
-        ? 'Allocated cells · Contacts ' + cells(storage.contactsCells) +
-        ' · Extraction ' + cells(storage.extractionCells) +
-        (storage.extractionMs === null ? '' : ' · Last extraction batch ' + (storage.extractionMs / 1000).toFixed(1) + 's') +
-        (storage.researchMs === null ? '' : ' · Last research batch ' + (storage.researchMs / 1000).toFixed(1) + 's') +
-        (archive ? ' · Last log check: ' + archive.count +
-          (archive.pending ? ' awaiting archive recovery' : archive.mode === 'archive' ? ' archived' : ' eligible for archive') : '') : '';
-      storageStatus.textContent = storage.needsAttention ? 'Ask the MOS owner to check the latest storage error in Apps Script Executions before changing archive settings. ' + totals : totals;
-    }
-  }).withFailureHandler(error => {
-    pickupChecking = false;
-    el('daily-status').textContent = (error.message || 'Schedule unavailable.') + ' Refresh to check.';
-    el('queue-refresh').disabled = false;
   });
-}
-el('daily-on').onclick = () => {
-  if (confirm('Enable daily report pickup? PDFs in MOS DEV Input will be processed automatically using the shared extraction spreadsheet and contacts database. Extraction and contact research use paid API calls with no spending cap.')) pickupRpc().mosSetDailyPickup(true);
-};
-el('daily-off').onclick = () => pickupRpc().mosSetDailyPickup(false);
-function refreshPickup() {
-  if (!pickupChecking && !document.hidden) pickupRpc().mosGetPickupStatus();
-}
-el('queue-refresh').onclick = refreshPickup;
-refreshPickup();setInterval(refreshPickup,30000);
-</script></body></html>
+  function navigate(view) {
+    menu(false);
+    el('back-overview').hidden = view === 'overview';
+    for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== view;
+    for (const button of document.querySelectorAll('nav [data-view]')) {
+      if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    el(view).querySelector('h1').focus({preventScroll: true});
+    window.scrollTo(0, 0);
+    reports.refresh();
+    if (view === 'mlc') mlc.read();
+    if (view === 'developer') developer.refresh();
+  }
+  document.querySelectorAll('[data-view]').forEach(button => {
+    button.onclick = () => navigate(button.dataset.view);
+  });
+  document.querySelectorAll('a[target="_top"]').forEach(link => {
+    link.onclick = event => {
+      if (reports.advancing() && !confirm('Leaving this tab interrupts manual processing. The current request may finish and incur charges. Return to Reports and resume to continue. Leave now?')) {
+        event.preventDefault();
+      }
+    };
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    reports.refresh();
+    developer.poll();
+  });
+  navigate(document.body.dataset.initial);
+</script>
+</body>
+</html>
