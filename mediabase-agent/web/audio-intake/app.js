@@ -384,7 +384,8 @@ $('csv').addEventListener('click', () => {
 // Keep the console return marker and history entry intact when skipping the sidebar.
 document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
-  $('back-to-console').focus();
+  const back = $('back-to-console');
+  (back.getClientRects().length ? back : $('main-content')).focus();
 });
 
 function setMenu(open) {

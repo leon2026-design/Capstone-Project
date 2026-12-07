@@ -213,13 +213,13 @@ test('real audio entry opens a local page without dispatching a fixture job', as
 
 test('desktop navigation keeps an unreachable audio helper inside the console', async ({page}) => {
   await consolePage(page, true);
-  await expect(page.locator('#back-overview')).toBeVisible();
+  await expect(page.locator('#back-overview')).toBeHidden();
   await page.route('http://127.0.0.1:4318/ready', route => route.abort());
   await page.locator('#audio-intake').click();
   await expect(page.locator('#audio-message')).toContainText('start MOS Audio Intake');
   await expect(page.locator('#audio-direct')).toBeVisible();
   await expect(page.locator('#reports')).toBeVisible();
-  await page.locator('#back-overview').click();
+  await page.getByRole('button', {name: 'Overview', exact: true}).click();
   await expect(page.locator('#audio-help')).toBeHidden();
   await expect(page.locator('#back-overview')).toBeHidden();
 });

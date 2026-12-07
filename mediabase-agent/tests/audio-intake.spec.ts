@@ -72,8 +72,11 @@ test("Back to Overview preserves the console return path and warns before discar
   await page.goto(overview);
   await page.getByRole("link", { name: "Mediabase" }).click();
   const back = page.getByRole("button", { name: "Back to Overview" });
-  await expect(back.locator("svg")).toBeVisible();
+  await expect(page.locator("#back-to-console")).toBeHidden();
+  await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+  await expect(page.locator("#main-content")).toBeFocused();
   await page.setViewportSize({ width: 375, height: 760 });
+  await expect(back.locator("svg")).toBeVisible();
   await page.getByRole("link", { name: "Skip to content" }).press("Enter");
   await expect(back).toBeFocused();
   await expect(page).toHaveURL(app.origin + "/#from-console");
@@ -91,7 +94,7 @@ test("Back to Overview preserves the console return path and warns before discar
 
 test("direct intake visits stay on the page and explain how to return", async ({ page }) => {
   await page.goto(app.origin);
-  await page.getByRole("button", { name: "Back to Overview" }).click();
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
   await expect(page.locator("#navigation-status")).toContainText("open Mediabase from the MOS console");
   await expect(page).toHaveURL(app.origin + "/");
 });
@@ -554,7 +557,7 @@ test("return links reject foreign sites and untrusted query parameters", async (
     "https://script.google.com/macros/s/demo/dev?redirect=elsewhere"]) {
     await page.goto(app.origin + "/#from-console?console=" + encodeURIComponent(target));
     await expect(page.locator('[data-console-view="reports"]')).toBeHidden();
-    await page.locator("#back-to-console").click();
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
     await expect(page.locator("#navigation-status")).toContainText("open Mediabase");
   }
 });
