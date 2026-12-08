@@ -90,11 +90,18 @@ function mosGetContactReviewQueue() {
   const jobs = new Map(read(DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS).map(row => [row[0], row]));
   const groups = new Map();
   for (const row of pending) {
-    const key = row[2] || row[3] || row[0];
+    const key = row[2] ? 'contact:' + row[2] : row[3] ? 'observation:' + row[3] : 'candidate:' + row[0];
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }
   const selected = [...groups.values()].slice(0, 15);
+  const masterRows = ss.getSheetByName('Master_Contacts')?.getDataRange().getDisplayValues() || [];
+  const idColumn = masterRows[0]?.indexOf('Contact ID') ?? -1;
+  const nameColumn = masterRows[0]?.indexOf('Name / DJ Alias') ?? -1;
+  const names = new Map();
+  if (idColumn >= 0 && nameColumn >= 0) {
+    for (const row of masterRows.slice(1)) if (row[idColumn]) names.set(row[idColumn], row[nameColumn]);
+  }
   const evidenceById = new Map(selected.flatMap(rows => rows.slice(0, 12)).map(row => [row[0], []]));
   for (const [, id, type, value, url, , status] of read(DJ_ENRICHMENT_EVIDENCE_SHEET, DJ_ENRICHMENT_EVIDENCE_HEADERS)) {
     const evidence = evidenceById.get(id);
@@ -107,15 +114,39 @@ function mosGetContactReviewQueue() {
   if (contactColumn >= 0 && campaignColumn >= 0) {
     for (const row of links.slice(1)) if (row[campaignColumn]) campaigns.set(row[contactColumn], row[campaignColumn]);
   }
-  return {canEdit, total: groups.size, cards: selected.map(rows => ({
-    name: jobs.get(rows[0][1])?.[3] || 'Contact awaiting identification',
-    campaign: campaigns.get(rows[0][2]) || '',
-    remaining: Math.max(0, rows.length - 12),
-    candidates: rows.slice(0, 12).map(row => ({
+  const cards = selected.map(rows => {
+    const candidates = rows.slice(0, 12).map(row => ({
       id: row[0], platform: row[4], url: row[5], value: row[6], source: row[7],
       status: row[12], evidence: evidenceById.get(row[0])
-    }))
-  }))};
+    }));
+    const aliases = new Map();
+    const addAlias = value => {
+      if (typeof value !== 'string' || !value.trim()) return;
+      const alias = value.trim();
+      const key = alias.toLowerCase();
+      if (!aliases.has(key)) aliases.set(key, alias);
+    };
+    addAlias(names.get(rows[0][2]));
+    for (const jobId of new Set(rows.map(row => row[1]))) {
+      try {
+        const saved = JSON.parse(jobs.get(jobId)?.[11] || '{}');
+        if (Array.isArray(saved?.aliases)) saved.aliases.forEach(addAlias);
+      } catch (_) { /* Older rows may have no identity snapshot. */ }
+    }
+    if (!aliases.size) {
+      for (const candidate of candidates) {
+        if (candidate.status === 'CONFLICTING') continue;
+        for (const item of candidate.evidence) {
+          if (item.type === 'DJ_ALIAS_MATCH' && ['STRONG', 'SUPPORTING'].includes(item.status)) addAlias(item.value);
+        }
+      }
+      if (aliases.size > 1) aliases.clear();
+    }
+    const [name = 'Contact awaiting identification', ...otherNames] = aliases.values();
+    return {name, aliases: otherNames, campaign: campaigns.get(rows[0][2]) || '',
+      remaining: Math.max(0, rows.length - candidates.length), candidates};
+  });
+  return {canEdit, total: groups.size, cards};
 }
 
 function mosReviewContactCandidate(id, decision, notes) {

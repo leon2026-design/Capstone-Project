@@ -354,7 +354,9 @@ const reports = (() => {
       for (const group of data.cards) {
         const card = append(cards, 'article', '', 'panel');
         append(card, 'h3', group.name);
+        if (group.aliases?.length) append(card, 'p', 'Also known as ' + group.aliases.join(', '));
         if (group.campaign) append(card, 'p', 'Report campaign · ' + group.campaign);
+        append(card, 'h4', 'Sources to review');
         for (const candidate of group.candidates) showCandidate(card, candidate, data.canEdit);
         if (group.remaining) append(card, 'p', group.remaining + ' more suggestions will appear as you review these.');
       }

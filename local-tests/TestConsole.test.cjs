@@ -56,6 +56,33 @@ test('contact review rejects anonymous callers and denies decisions to viewers',
   t.c.djEnrichmentReview = (_ss, id, decision, reviewer, note) => ({id, decision, reviewer, note});
   assert.equal(t.c.mosReviewContactCandidate('candidate', 'APPROVE', 'Verified').reviewer, email);
 });
+test('contact cards use master names and recorded aliases rather than the platform in the job', () => {
+  const t = fixture();
+  configure(t);
+  t.c.Session = {getActiveUser: () => ({getEmail: () => 'reviewer@example.test'})};
+  t.c.DriveApp.getFileById = id => ({isTrashed: () => false, getId: () => id, getAccess: () => 'VIEW'});
+  t.c.SpreadsheetApp.openById = () => ({getSheetByName: name => name === 'Master_Contacts' ? {
+    getDataRange: () => ({getDisplayValues: () => [['Contact ID', 'Name / DJ Alias'], ['contact-1', 'Example Name']]})
+  } : null});
+  for (const kind of ['JOB', 'CANDIDATE', 'EVIDENCE']) {
+    t.c['DJ_ENRICHMENT_' + kind + '_SHEET'] = kind;
+    t.c['DJ_ENRICHMENT_' + kind + '_HEADERS'] = [];
+  }
+  const candidate = (id, job, contact, observation, platform) =>
+    [id, job, contact, observation, platform, '', '', '', '', '', '', '', 'PENDING_REVIEW'];
+  t.c.djEnrichmentReadTable = (_ss, kind) => ({rows: {
+    CANDIDATE: [candidate('a','j1','contact-1','','INSTAGRAM'), candidate('b','j2','contact-1','','FACEBOOK'),
+      candidate('c','j3','','observed-1','X')],
+    JOB: [['j1','','','INSTAGRAM',,,,,,,,'{"aliases":["Example Name","DJ Example"]}']],
+    EVIDENCE: [['e','c','DJ_ALIAS_MATCH','Observed DJ','','','SUPPORTING']]
+  }[kind]});
+  const cards = JSON.parse(JSON.stringify(t.c.mosGetContactReviewQueue().cards));
+  assert.deepEqual(cards.map(card => [card.name, card.aliases, card.candidates.map(item => item.platform)]), [
+    ['Example Name', ['DJ Example'], ['INSTAGRAM', 'FACEBOOK']],
+    ['Observed DJ', [], ['X']]
+  ]);
+});
+
 test('initializer requires explicit matching script anchor and never writes otherwise', () => {
   const t = fixture();
   assert.equal(t.c.mosInitializeDev().ok, false);
