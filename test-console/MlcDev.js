@@ -6,12 +6,13 @@ const MOS_MLC_TABS = {
   Recordings: ['Work ID', 'Recording title', 'Recording artist', 'ISRC', 'Label', 'Primary']
 };
 const MOS_MLC_EXPORT_HEADER = [
-  'PRIMARY TITLE', '*MLC SONG CODE', 'MEMBERS SONG ID', 'ISWC', 'AKA TITLE', '†AKA TITLE TYPE CODE',
-  '†WRITER LAST NAME', '*WRITER FIRST NAME', 'WRITER IPI NUMBER', 'WRITER ROLE CODE', '*MLC PUBLISHER NUMBER',
-  'PUBLISHER NAME', '*PUBLISHER IPI NUMBER', '*ADMINISTRATOR MLC PUBLISHER NUMBER', 'ADMINISTRATOR NAME',
-  '†ADMINISTRATOR IPI NUMBER', '†COLLECTION SHARE', '*RECORDING TITLE', '†RECORDING ARTIST NAME',
-  '†RECORDING ISRC', 'RECORDING LABEL'
+  'PRIMARY TITLE *', 'MLC SONG CODE', 'MEMBERS SONG ID', 'ISWC           ', 'AKA TITLE †', 'AKA TITLE TYPE CODE †',
+  'WRITER LAST NAME *', 'WRITER FIRST NAME ', 'WRITER IPI NUMBER', 'WRITER ROLE CODE *', 'MLC PUBLISHER NUMBER',
+  'PUBLISHER NAME *', 'PUBLISHER IPI NUMBER *', 'ADMINISTRATOR MLC PUBLISHER NUMBER', 'ADMINISTRATOR NAME †',
+  'ADMINISTRATOR IPI NUMBER †', 'COLLECTION SHARE *', 'RECORDING TITLE †', 'RECORDING ARTIST NAME †',
+  'RECORDING ISRC', 'RECORDING LABEL'
 ];
+const MOS_MLC_TEMPLATE_SHA256 = '07e2d4c1fc046591cbdf412a2fc373c65dcbf8c944adfcae7b31c440bf87e262';
 
 function mosMlcDemoFixture_() {
   return {
@@ -110,14 +111,15 @@ function mosMlcReviewWorks_(rows) {
     const primary = recordings.filter(row => row[5] === 'YES');
     const issues = [];
     if (!/^Fictional\b/i.test(title)) issues.push('Use a fictional work title in MOS DEV.');
+    if (id.length > 20) issues.push('Member song IDs can be at most 20 characters.');
     if (lookup === 'EXISTING') issues.push(songCode ? 'Existing work. Review the claim separately.' : 'Existing work needs its MLC Song Code.');
     else if (lookup !== 'NEW_CONFIRMED') issues.push('Resolve the lookup before creating a new-work row.');
     else if (songCode) issues.push('A work with an MLC Song Code cannot enter the new-work export.');
     if (iswc && !/^T-?\d{3}[.-]?\d{3}[.-]?\d{3}-?\d$/.test(iswc)) issues.push('Check the ISWC format.');
     if (approved !== 'YES') issues.push('Test export needs approval in the Sheet.');
     if (duplicateTitles.has(title.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase())) issues.push('Resolve the repeated work title.');
-    if (!writers.length || writers.some(([,last, first, ipi, role]) =>
-      !last || !first || !/^(A|C|CA|AR|AD|SA|TR|PA)$/.test(role) || ipi && !/^\d{11}$/.test(ipi))) {
+    if (!writers.length || writers.some(([,last, , ipi, role]) =>
+      !last || !/^(A|C|CA|AR|AD|SR|SA|TR|PA)$/.test(role) || ipi && !/^\d{9,11}$/.test(ipi))) {
       issues.push('Review writer names, IPI and role codes.');
     }
     const claims = writers.filter(row => row.slice(5).some(Boolean));
@@ -126,7 +128,7 @@ function mosMlcReviewWorks_(rows) {
     let badShare = !claims.length;
     for (const [,,,,,publisher, ipi, share] of claims) {
       const amount = Number(share);
-      if (!publisher || !/^\d{11}$/.test(ipi) || !/^\d{1,3}(\.\d{1,2})?$/.test(share) ||
+      if (!publisher || !/^\d{9,11}$/.test(ipi) || !/^\d{1,3}(\.\d{1,2})?$/.test(share) ||
           amount <= 0 || amount > 100 || claimIpis.has(ipi)) badShare = true;
       claimIpis.add(ipi);
       shareHundredths += Math.round(amount * 100);
@@ -157,10 +159,9 @@ function mosMlcXml_(value) {
     char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'})[char]);
 }
 
-function mosMlcDemoXlsx_(rows) {
-  const sheetRows = [MOS_MLC_EXPORT_HEADER, ...rows];
-  const sheetData = sheetRows.map((row, index) => {
-    const r = index + 1;
+function mosMlcSheetRows_(rows, firstRow) {
+  return rows.map((row, index) => {
+    const r = index + firstRow;
     const cells = row.map((value, column) => {
       if (value === '') return '';
       const address = String.fromCharCode(65 + column) + r;
@@ -169,6 +170,30 @@ function mosMlcDemoXlsx_(rows) {
     }).join('');
     return '<row r="' + r + '">' + cells + '</row>';
   }).join('');
+}
+
+function mosMlcTemplateXlsx_(rows, templateBase64) {
+  if (typeof templateBase64 !== 'string' || templateBase64.length > 200000) throw Error('MLC_TEMPLATE_INVALID');
+  const bytes = Utilities.base64Decode(templateBase64);
+  const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)
+    .map(byte => (byte & 255).toString(16).padStart(2, '0')).join('');
+  if (hash !== MOS_MLC_TEMPLATE_SHA256) throw Error('Select the verified, unedited MLCBulkWork_V1.2.xlsx template.');
+  const parts = Utilities.unzip(Utilities.newBlob(bytes, 'application/zip'));
+  const target = 'xl/worksheets/sheet1.xml';
+  const sheet = parts.find(part => part.getName() === target);
+  if (!sheet) throw Error('MLC_TEMPLATE_INVALID');
+  const xml = sheet.getDataAsString();
+  const data = /<sheetData>(<row r="1"(?=[ >]).*?<\/row>).*?<\/sheetData>/s;
+  if (!data.test(xml) || !/<dimension ref="A1:U11"\s*\/>/.test(xml)) throw Error('MLC_TEMPLATE_INVALID');
+  const filled = xml.replace(data, (_whole, header) => '<sheetData>' + header +
+    mosMlcSheetRows_(rows, 2) + '</sheetData>').replace(/<dimension ref="A1:U11"\s*\/>/,
+      '<dimension ref="A1:U' + (rows.length + 1) + '"/>');
+  return Utilities.zip(parts.map(part => part === sheet
+    ? Utilities.newBlob(filled, 'application/xml', target) : part), 'MLC-DEV-DO-NOT-UPLOAD.xlsx');
+}
+
+function mosMlcDemoXlsx_(rows) {
+  const sheetData = mosMlcSheetRows_([MOS_MLC_EXPORT_HEADER, ...rows], 1);
   const office = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
   const sheet = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
   const pkg = 'http://schemas.openxmlformats.org/package/2006/';
@@ -184,12 +209,12 @@ function mosMlcDemoXlsx_(rows) {
     'MLC-DEV-DO-NOT-UPLOAD.xlsx');
 }
 
-function mosMlcDownloadDemo() {
+function mosMlcDownloadDemo(templateBase64) {
   const data = mosMlcReadData_();
   if (!data) throw Error('MLC_DEV_NOT_CONFIGURED');
   const rows = mosMlcReviewWorks_(data.rows).flatMap(work => work.exportRows);
   if (!rows.length) throw Error('MLC_NO_APPROVED_ROWS');
   if (rows.length > 300) throw Error('MLC_EXPORT_EXCEEDS_300_ROWS');
-  const workbook = mosMlcDemoXlsx_(rows);
+  const workbook = templateBase64 === undefined ? mosMlcDemoXlsx_(rows) : mosMlcTemplateXlsx_(rows, templateBase64);
   return {name: workbook.getName(), base64: Utilities.base64Encode(workbook.getBytes()), rows: rows.length};
 }

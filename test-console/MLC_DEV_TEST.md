@@ -26,9 +26,12 @@ the publisher and confirm the controlled collection share before entering it.
    that the work is held and the download is disabled. Restore the original
    value when finished.
 
-The workbook is a DEV example, marked **DO NOT UPLOAD**. The exporter uses the
-21-column layout already found in `BMI_MLC_EXPORT`, preserves identifiers as
-text, and blocks a batch over 300 data rows. Portal upload compatibility requires
-Brad's blank current Member Hub template and separate verification. The lookup
+The workbook is a DEV example, marked **DO NOT UPLOAD**. The exporter matches
+the 21 headers in Member Hub template v1.2, preserves identifiers as text, and
+blocks a batch over 300 data rows. To test against the original workbook, select
+the unedited `MLCBulkWork_V1.2.xlsx` in **Official MLC template** before download.
+MOS preserves the template's four worksheets and replaces the example rows on
+the **Format** tab. The picker accepts the exact copy verified for this release.
+Portal upload acceptance still needs an authorized real work test. The lookup
 decisions in this test are fixtures or manual Sheet entries. The **Public MLC
 Work Search** link allows a separate read-only lookup.
