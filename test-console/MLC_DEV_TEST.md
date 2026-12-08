@@ -11,8 +11,11 @@ validated when supplied.
 
 Search manually in The MLC by work title or writer name. Compare the writer
 credits before recording a lookup decision in the Sheet. In BMI Songview,
-**Coming For My Job** is Brad's example for checking the publisher IPI. Verify
-the publisher and confirm the controlled collection share before entering it.
+**Coming For My Job AI** is Brad's example for checking the writer IPI. Its
+Songview result lists a writer and leaves Publishers empty. Use BMI to check
+writer and publisher IPIs against the named parties on each work. If publisher
+details are missing, confirm them with Brad along with the controlled collection
+share. Record the approved values in the Sheet.
 
 1. Choose **Create example Sheet** on the first visit. MOS creates one private
    fictional workbook under the DEV deployment account and remembers its ID.
