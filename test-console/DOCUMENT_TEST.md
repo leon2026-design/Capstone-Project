@@ -12,6 +12,16 @@ Files first seen together are ordered by Drive creation time, with a file ID tie
 
 Approved experiment settings: five distinct contacts per invocation (some invocations may process fewer when time runs out), extraction effort `low`, research effort `medium`, no dollar cap. The whole document's eligible imported contacts are processed over successive invocations. Each contact can have multiple platform jobs; those are not separate contacts. Policy exclusions and unusable identities are recorded separately. Research completion does not imply identity verification, independent factual correctness, or that a profile was found. Human review/publication policy is unchanged.
 
+## Scheduled recovery
+
+The scheduled worker requests at most one PDF section per invocation. A fresh invocation combines the saved sections and imports the report. This adds timer overhead for small PDFs and keeps expensive contact refreshes out of partial extractions. The one-minute continuation and the five-minute folder scan have separate jobs. The scanner replaces a missing or lock-blocked worker and replaces a timer more than two minutes past due. Replaced timer IDs cannot claim the queue.
+
+A saved section records its completion time and the batch lease ID after the sheet write succeeds. If a batch stops before updating the dashboard, the worker may continue automatically only when the expired lease matches that saved section, the PDF still matches, and the engine lease has ended. Pause and cancellation take precedence. Review the previous execution and usage before resuming an **Interrupted** report. Older reports, including Version 22, lack this proof. If recovery has already moved the report to the held queue, check its reason and use **Retry oldest held report**. Never replace or re-upload the PDF to unstick a run. Resuming can incur charges for an unconfirmed request.
+
+## Contact review
+
+Open **Reports → Contact review** in the same MOS web app. The server checks Google's active account and direct access to the contacts spreadsheet for each read and decision. A viewer can read suggestions. Only an editor can save a decision with a note. If Google withholds the account email, review remains unavailable. Never substitute the deployment owner's email or trust an address from the browser.
+
 ## Marketing setup in a fresh copy
 
 Use the full Marketing console project, including the timer-enabled manifest. In the new project's Script Properties set `MOS_SHARED_PROJECT_FOLDER_ID`, `PARSER_INPUT_FOLDER`, `PARSER_OUTPUT_FOLDER`, `SPREADSHEET_DATA_EXTRACTION`, `CONTACT_DATABASE_SPREADSHEET_ID`, and `OPENAI_API_KEY`. Use Drive IDs for the first five values. The input and processed folders must be direct children of the shared parent. Both spreadsheets may be in that parent or one folder below it. The two folders and both spreadsheets must have names starting with `MOS DEV `.

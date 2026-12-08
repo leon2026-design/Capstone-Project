@@ -296,3 +296,35 @@ test('desktop navigation keeps an unreachable audio helper inside the console', 
   await expect(page.locator('#audio-help')).toBeHidden();
   await expect(page.locator('#back-overview')).toBeHidden();
 });
+
+test('interrupted extraction and contact review errors stay in Reports', async ({page}) => {
+  await page.addInitScript(() => {
+    const rpc: any = {
+      withSuccessHandler(fn: Function) { this.success = fn; return this; },
+      withFailureHandler(fn: Function) { this.failure = fn; return this; },
+      mosGetDocumentStatus() { this.success({ready:true,run:{state:'RUNNING',scheduled:true,health:'INTERRUPTED',
+        phase:'EXTRACTION',sectionsDone:6,sectionsTotal:8,usage:{requests:6}}}); },
+      mosGetPickupStatus() { this.success({enabled:true,queuedCount:0,lastResult:'Report cancelled.'}); },
+      mosGetContactReviewQueue() { this.failure(Error((window as any).problem || 'CONTACT_REVIEW_IDENTITY_REQUIRED')); }
+    };
+    (window as any).google = {script:{run:rpc}};
+  });
+  await openView(page, 'reports');
+  await expect(page.locator('#report-state')).toHaveText('Interrupted');
+  await expect(page.locator('#progress-count')).toHaveText('6 / 8 · 75%');
+  await expect(page.locator('#pickup-last-result')).toContainText('Previous queue result');
+  await expect(page.locator('#document-pause')).toBeHidden();
+  page.once('dialog', dialog => { expect(dialog.message()).toContain('provider usage'); void dialog.dismiss(); });
+  await page.locator('#document-resume').click();
+  await expect(page.locator('#report-state')).toHaveText('Interrupted');
+  await page.locator('#contact-review summary').click();
+  await expect(page.locator('#contact-status')).toContainText('Google could not identify');
+  await expect(page.locator('#contact-status a')).toHaveCount(0);
+  await page.evaluate(() => { (window as any).problem = 'CONTACT_REVIEW_ACCESS_REQUIRED'; });
+  await page.locator('#contact-refresh').click();
+  await expect(page.locator('#contact-status')).toContainText('direct access');
+  await expect(page.locator('#contact-status a')).toHaveCount(0);
+  await page.evaluate(() => { (window as any).problem = 'unrelated private error'; });
+  await page.locator('#contact-refresh').click();
+  await expect(page.locator('#contact-status')).toContainText('execution log');
+});

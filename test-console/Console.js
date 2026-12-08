@@ -71,7 +71,7 @@ function mosContactReviewer_(write) {
   const policy = mosPolicy_();
   if (!policy.ok) throw Error('CONTACT_REVIEW_UNAVAILABLE');
   const email = Session.getActiveUser().getEmail();
-  if (!email) throw Error('CONTACT_REVIEW_ACCESS_REQUIRED');
+  if (!email) throw Error('CONTACT_REVIEW_IDENTITY_REQUIRED');
   const file = DriveApp.getFileById(policy.properties.CONTACT_DATABASE_SPREADSHEET_ID);
   const permission = String(file.getAccess(email));
   const canEdit = ['OWNER', 'ORGANIZER', 'FILE_ORGANIZER', 'EDIT'].includes(permission);

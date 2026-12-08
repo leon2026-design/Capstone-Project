@@ -1055,3 +1055,26 @@ test('identical copies wait only for a live job, and stale fingerprints are repl
   assert.equal(JSON.parse(t.properties['MA_CONTENT_' + digest]).fileId, 'SECOND',
     'a fingerprint pointing to a missing import is replaced');
 });
+
+test('scheduled extraction saves one section per worker and imports on a fresh execution without repeating requests', () => {
+  const t = integration(), c = t.context;
+  const file = t.upload('SCHEDULED', [], 'application/pdf', 'synthetic.pdf', 9);
+  c.DriveApp.getFileById = () => file;
+  const pages = [];
+  file.respond = scope => { pages.push(scope); return [200, [sectionRecord(scope)]]; };
+  for (let i = 1; i <= 3; i++) {
+    c.MOS_DOCUMENT_EXECUTION = {pickupId: file.getId(), leaseId: 'batch-' + i, startedAt: t.clock.now};
+    assert.equal(c.runMarketingAgent().pending, 1);
+    assert.equal(stagedRows(t), i);
+    assert.equal(job(t, file.getId()).savedLease, 'batch-' + i);
+    assert.equal(job(t, file.getId()).savedAt, t.clock.now);
+    assert.equal(file.folder, 'INPUT');
+    assert.equal(t.master.getLastRow(), 1);
+    t.clock.now += 60000;
+  }
+  c.MOS_DOCUMENT_EXECUTION = {pickupId: file.getId(), leaseId: 'import', startedAt: t.clock.now};
+  assert.equal(c.runMarketingAgent().processed, 1);
+  assert.deepEqual(pages, ['1', '4', '7']);
+  assert.equal(file.folder, 'OUTPUT');
+  assert.equal(t.master.getLastRow(), 4);
+});

@@ -97,6 +97,9 @@ const reports = (() => {
   const actions = ['start', 'pause', 'resume', 'cancel'];
   const notes = {
     PAUSE_REQUESTED_WAITING_FOR_BATCH: 'Pausing after this batch.',
+    RECOVERING: 'Waiting for the worker to resume from saved progress.',
+    DELAYED: 'The next batch is overdue. The folder scanner will check the timer.',
+    INTERRUPTED: 'Check the last execution and provider usage before resuming. Saved sections will be kept.',
     PAUSED_BY_USER: 'Paused. Resume when ready.',
     BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING: 'Review this batch before continuing.',
     RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED: 'Review the suggested matches before using them.',
@@ -116,6 +119,7 @@ const reports = (() => {
     if (el('pickup-error').textContent) alerts.push('Queue unavailable');
     if (el('report-error').textContent) alerts.push('Check report status');
     if (held) alerts.push(held === 1 ? '1 report needs attention' : held + ' reports need attention');
+    if (ready && run?.health) alerts.push(notes[run.health]);
     if (ready && run?.state === 'PAUSED') alerts.push('Report paused');
     if (ready && run?.state === 'RUNNING' && !run.scheduled && !auto && !run.busy && !acting) alerts.push('Manual report needs review');
     if (pickup?.storage?.needsAttention) alerts.push('Check spreadsheet storage');
@@ -124,7 +128,7 @@ const reports = (() => {
     el('nav-count').hidden = !pickup;
     el('nav-count').textContent = pickup ? pickup.queuedCount + ' waiting' : '';
     const summary = [];
-    if (ready && run?.state === 'RUNNING') summary.push(run.phase === 'EXTRACTION' ? 'Extracting' : 'Researching');
+    if (ready && run?.state === 'RUNNING' && !run.health) summary.push(run.phase === 'EXTRACTION' ? 'Extracting' : 'Researching');
     if (pickup) summary.push(pickup.queuedCount + ' waiting', pickup.enabled ? 'Daily pickup around 4 p.m. Eastern' : 'Daily pickup off');
     el('queue-summary').textContent = summary.join(' · ') || (el('pickup-error').textContent ? 'Refresh the queue in Reports.' : 'Checking the queue…');
     el('report-details').hidden = ['usage', 'sheets', 'storage'].every(id => el(id).hidden);
@@ -134,10 +138,10 @@ const reports = (() => {
     const active = ready && run && !terminal();
     const pausing = run?.code === 'PAUSE_REQUESTED_WAITING_FOR_BATCH';
     const canResume = active && !run.busy && !advancing && !pausing &&
-      (run.state === 'PAUSED' || (!run.scheduled && !auto));
+      (run.health === 'INTERRUPTED' || run.state === 'PAUSED' || (!run.scheduled && !auto));
     const available = {
       start: ready && !run,
-      pause: active && run.state === 'RUNNING' && !pausing,
+      pause: active && run.state === 'RUNNING' && !pausing && run.health !== 'INTERRUPTED',
       resume: canResume,
       cancel: active
     };
@@ -173,9 +177,9 @@ const reports = (() => {
     el('usage').hidden = !run;
     el('sheets').hidden = !run?.contactsUrl && !run?.extractionUrl;
     el('report-title').textContent = !run ? 'Marketing analysis' : run.scheduled ? 'Scheduled report' : 'Manual report';
-    const state = !run ? 'Ready' : run.state === 'CANCELLED' && run.busy ? 'Cancelling' : run.state.toLowerCase();
+    const state = !run ? 'Ready' : run.state === 'CANCELLED' && run.busy ? 'Cancelling' : (run.health || run.state).toLowerCase();
     el('report-state').textContent = state[0].toUpperCase() + state.slice(1);
-    el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' ? 'warning' : '');
+    el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' || run?.health ? 'warning' : '');
     if (!run) return;
     const updated = Date.parse(run.progressAt || run.updatedAt);
     el('run-updated').textContent = Number.isFinite(updated)
@@ -195,7 +199,7 @@ const reports = (() => {
     });
     el('run-note').textContent = run.state === 'CANCELLED'
       ? (run.busy ? 'Cancelling. An in-flight request may finish and incur charges.' : 'Cancelled. Saved results are kept.')
-      : notes[run.code] || run.code || '';
+      : notes[run.health] || notes[run.code] || run.code || '';
     const u = run.usage;
     metrics('document-usage', {
       'Requests': u.requests, 'Est. cost (USD)': u.estimatedUsd ?? 'Unavailable',
@@ -270,6 +274,9 @@ const reports = (() => {
     if (acting || el('document-' + action).disabled) return;
     if (action === 'start' && !confirm('Run paid extraction and research for one PDF in DEV Input with NO dollar spending cap? Keep this tab open.' +
       (review ? ' Research pauses for review after each batch of up to five contacts.' : ''))) return;
+    const interrupted = action === 'resume' && (run?.health === 'INTERRUPTED' ||
+      run?.code === 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');
+    if (interrupted && !confirm('Confirm the previous execution has ended and check provider usage. Resuming may repeat an interrupted paid request with no spending cap. Continue?')) return;
     if (action === 'cancel' && !confirm('Cancel this report permanently? Saved results will be kept. A request already in flight can finish and incur charges.')) return;
     revision++;
     acting = true;
@@ -278,7 +285,8 @@ const reports = (() => {
     const labels = {start: 'Starting…', pause: 'Pausing…', resume: 'Resuming…', cancel: 'Cancelling…'};
     el('document-' + action).textContent = labels[action];
     const data = await rpc(server => action === 'start'
-      ? server.mosStartDocumentTest() : server.mosControlDocumentTest(action, run.runId)).catch(() => ({ready: false}));
+      ? server.mosStartDocumentTest() : interrupted ? server.mosControlDocumentTest(action, run.runId, true)
+        : server.mosControlDocumentTest(action, run.runId)).catch(() => ({ready: false}));
     acting = false;
     el('document-start').textContent = 'Start report';
     el('document-cancel').textContent = 'Cancel report';
@@ -370,8 +378,15 @@ const reports = (() => {
         for (const candidate of group.candidates) showCandidate(card, candidate, data.canEdit);
         if (group.remaining) append(card, 'p', group.remaining + ' more suggestions will appear as you review these.');
       }
-    } catch {
-      status.textContent = 'Contact review is unavailable. Sign in with an account that has direct access to the contacts sheet.';
+    } catch (error) {
+      const message = String(error?.message || error);
+      if (message.includes('CONTACT_REVIEW_IDENTITY_REQUIRED')) {
+        status.textContent = 'Google could not identify your account. Open MOS with your authorized Google account.';
+      } else if (message.includes('CONTACT_REVIEW_ACCESS_REQUIRED')) {
+        status.textContent = 'This account needs direct access to the contacts sheet.';
+      } else {
+        status.textContent = 'Could not load contact review. Refresh contacts or check the execution log.';
+      }
     } finally {
       restore();
       contactBusy = false;
@@ -407,7 +422,7 @@ const reports = (() => {
     el('daily-off').hidden = !enabled;
     el('pickup-queue').textContent = queuedCount + (queuedCount === 1 ? ' report waiting' : ' reports waiting');
     el('daily-status').textContent = state.message || '';
-    el('pickup-last-result').textContent = state.lastResult || '';
+    el('pickup-last-result').textContent = state.lastResult ? 'Previous queue result · ' + state.lastResult : '';
     el('retry-held').hidden = el('held').hidden = el('attention-help').hidden = !attention;
     if (attention) {
       el('held').textContent = attention.count + ' held';

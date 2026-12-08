@@ -515,3 +515,113 @@ test('portable setup fails before recording changes with invalid resources or an
     assert.deepEqual(p,before);
   }
 });
+
+function interruptedPickup() {
+  const t = fixture();
+  const {c, p, clock} = t;
+  start(t);
+  const run = c.mosDocumentRead_();
+  run.scheduled = true;
+  run.lease = {id: 'sixth', expiresAt: clock.now - 1000};
+  c.mosDocumentSave_(run);
+  const job = {fileId: run.documentId, digest: run.digest.slice(0, 16),
+    sections: Array.from({length: 8}, (_, i) => ({done: i < 6})),
+    savedAt: clock.now - 120000, savedLease: 'sixth'};
+  c.marketingSaveJob_(job);
+  Object.assign(p, {MOS_PICKUP_DAILY_CLOCK: 'daily', MOS_PICKUP_ACTIVE: run.documentId,
+    MOS_PICKUP_PDF_PDF_ID: JSON.stringify({id: run.documentId, requestId: 'request'}),
+    MOS_PICKUP_BATCH_CLOCK: 'fired', MOS_PICKUP_SCAN_CLOCK: 'scan'});
+  return {...t, run, job};
+}
+
+test('expired pickup continues only from a durable checkpoint for this lease and PDF', () => {
+  const {c, p, run, job, clock} = interruptedPickup();
+  const before = p.MOS_DOCUMENT_RUN;
+  const status = c.mosGetDocumentStatus().run;
+  assert.equal(status.health, 'RECOVERING');
+  assert.equal(status.sectionsDone, 6);
+  assert.equal(status.progressAt, new Date(job.savedAt).toISOString());
+  assert.equal(before, p.MOS_DOCUMENT_RUN);
+  let calls = 0;
+  c.runMarketingAgent = () => { calls++; assert.notEqual(c.mosDocumentRead_().lease.id, 'sixth'); };
+  p.MA_RUN_LEASE = JSON.stringify({expiresAt: clock.now + 60000});
+  assert.equal(c.mosAdvanceDocument_(run.runId, run.documentId).run.busy, true);
+  assert.equal(calls, 0);
+  clock.now += 61000;
+  const next = c.mosAdvanceDocument_(run.runId, run.documentId);
+  assert.equal(next.run.state, 'RUNNING');
+  assert.equal(next.run.health, '');
+  assert.equal(calls, 1);
+  assert.equal(next.run.sectionsDone, 6);
+});
+
+test('expired legacy, mismatched or paused pickup never repeats uncertain paid work', () => {
+  for (const mode of ['legacy', 'older', 'digest', 'pause']) {
+    const {c, run, job, paid} = interruptedPickup();
+    if (mode === 'legacy') delete job.savedLease;
+    if (mode === 'older') job.savedLease = 'previous';
+    if (mode === 'digest') job.digest = 'different';
+    if (mode === 'pause') { run.pauseAfterBatch = true; c.mosDocumentSave_(run); }
+    c.marketingSaveJob_(job);
+    if (mode !== 'pause') assert.equal(c.mosGetDocumentStatus().run.health, 'INTERRUPTED');
+    const next = c.mosAdvanceDocument_(run.runId, run.documentId);
+    assert.equal(next.run.state, 'PAUSED');
+    assert.equal(next.run.code, mode === 'pause' ? 'PAUSED_BY_USER' : 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');
+    assert.equal(paid(), 0);
+  }
+});
+
+test('scanner replaces missed, late and legacy timers once even when the old UID remains visible', () => {
+  for (const mode of ['lock', 'late', 'legacy', 'missing']) {
+    const {c, p, clock, paid} = interruptedPickup();
+    const timers = new Map();
+    function add(id, handler) {
+      const timer = {getUniqueId: () => id, getHandlerFunction: () => handler};
+      timers.set(id, timer);
+      return timer;
+    }
+    add('scan', 'mosScanPickup_');
+    add('fired', 'mosPickupBatch_');
+    let count = 0;
+    c.ScriptApp = {getProjectTriggers: () => [...timers.values()], deleteTrigger: t => timers.delete(t.getUniqueId()),
+      newTrigger: handler => ({timeBased() { return this; }, after(ms) { assert.equal(ms, 60000); return this; },
+        create() { return add('new' + ++count, handler); }})};
+    c.mosPickupScanInput_ = () => {};
+    if (mode === 'late') p.MOS_PICKUP_BATCH_DUE = String(clock.now - 121000);
+    if (mode === 'missing') delete p.MOS_PICKUP_BATCH_CLOCK;
+    if (mode === 'lock') {
+      p.MOS_PICKUP_BATCH_DUE = String(clock.now);
+      const old = c.LockService;
+      let attempts = 0;
+      c.LockService = {getScriptLock: () => ({tryLock: () => { attempts++; return false; }})};
+      c.mosPickupBatch_({triggerUid: 'fired'});
+      assert.equal(attempts, 2);
+      assert.equal(p.MOS_PICKUP_MISSED_CLOCK, 'fired');
+      c.LockService = old;
+    }
+    c.mosScanPickup_({triggerUid: 'scan'});
+    c.mosScanPickup_({triggerUid: 'scan'});
+    c.mosPickupBatch_({triggerUid: 'fired'});
+    assert.equal(p.MOS_PICKUP_BATCH_CLOCK, 'new1');
+    assert.equal(timers.size, 2);
+    assert.equal(p.MOS_PICKUP_MISSED_CLOCK, undefined);
+    assert.equal(paid(), 0);
+  }
+});
+
+test('a legacy interrupted pickup requires confirmation, replaces the old timer and retains six sections', () => {
+  const {c, p, run, job, paid} = interruptedPickup();
+  delete job.savedLease;
+  c.marketingSaveJob_(job);
+  const scheduled = [];
+  c.mosPickupSchedule_ = n => scheduled.push(n);
+  assert.equal(c.mosControlDocumentTest('resume', run.runId).code, 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');
+  assert.equal(c.mosControlDocumentTest('resume', 'other', true).code, 'DOCUMENT_RUN_MISMATCH');
+  assert.deepEqual(scheduled, []);
+  const result = c.mosControlDocumentTest('resume', run.runId, true);
+  assert.equal(result.run.sectionsDone, 6);
+  assert.equal(result.run.runId, run.runId);
+  assert.equal(JSON.parse(p.MOS_DOCUMENT_RUN).lease, null);
+  assert.deepEqual(scheduled, [1]);
+  assert.equal(paid(), 0);
+});

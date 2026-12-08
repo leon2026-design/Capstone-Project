@@ -539,6 +539,8 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   const checkCancellation = typeof mosDocumentAssertNotCancelled_ === 'function' ? mosDocumentAssertNotCancelled_ : () => {};
   checkCancellation();
   const outcome = {state: "pending", failed: 0, deferred: false};
+  const scheduled = typeof MOS_DOCUMENT_EXECUTION !== 'undefined' && MOS_DOCUMENT_EXECUTION?.pickupId;
+  let attempted = false;
   const fileId = file.getId();
   if (PropertiesService.getScriptProperties().getProperty("MA_REPORT_" + fileId)) {
     const resumeDigest = marketingFullDigest_(file.getBlob().getBytes());
@@ -606,7 +608,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     checkCancellation();
     const section = job.sections[i];
     if (section.done || section.failed || section.nextAt > Date.now()) continue;
-    if (!marketingCanRequest_(run)) { outcome.deferred = true; break; }
+    if ((scheduled && attempted) || !marketingCanRequest_(run)) { outcome.deferred = true; break; }
     const pdf = load();
     if (job.sections[i] !== section) { i = -1; continue; }
     const label = file.getName() + " section " + (i + 1) + "/" + job.sections.length;
@@ -614,7 +616,10 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     const started = Date.now();
     const provider = marketingExtractionProvider_();
     try {
-      const response = marketingRequestSection_(marketingSectionPayload_(pdf, section), section);
+      const payload = marketingSectionPayload_(pdf, section);
+      if (!marketingCanRequest_(run)) { outcome.deferred = true; break; }
+      attempted = true;
+      const response = marketingRequestSection_(payload, section);
       const code = response.getResponseCode();
       if (code !== 200) {
         const error = new Error(provider.label + " HTTP " + code + " for " + label);
@@ -639,7 +644,15 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
       Math.round((Date.now() - started) / 1000) + " s.");
     marketingWithLock_(() => {
       marketingAssertOwner_(run);
-      marketingStageSection_(job, i, Date.now(), rows);
+      const savedAt = Date.now();
+      marketingStageSection_(job, i, savedAt, rows);
+      if (scheduled) {
+        // Commit the stage before marking this exact execution safe to recover.
+        // No more provider calls or import work may follow in this invocation.
+        SpreadsheetApp.flush();
+        job.savedAt = savedAt;
+        job.savedLease = MOS_DOCUMENT_EXECUTION.leaseId;
+      }
       section.done = true;
       section.provider = provider.label + (provider.model ? " " + provider.model : "");
       section.error = "";
@@ -648,6 +661,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   }
   if (job.sections.some(section => section.failed)) { outcome.state = "blocked"; return outcome; }
   if (!job.sections.every(section => section.done)) return outcome;
+  if (scheduled && attempted) { outcome.deferred = true; return outcome; }
   if (Date.now() - run.startedAt > MARKETING_REQUEST_DEADLINE_MS) { outcome.deferred = true; return outcome; }
   marketingWithLock_(() => {
     marketingAssertOwner_(run);

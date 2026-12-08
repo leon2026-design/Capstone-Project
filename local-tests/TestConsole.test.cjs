@@ -46,7 +46,7 @@ test('contact review rejects anonymous callers and denies decisions to viewers',
   t.c.Session = {getActiveUser: () => ({getEmail: () => email})};
   t.c.DriveApp.getFileById = id => ({isTrashed: () => false, getId: () => id,
     getAccess: () => permission});
-  assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_ACCESS_REQUIRED/);
+  assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_IDENTITY_REQUIRED/);
   email = 'reviewer@example.test';
   assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_ACCESS_REQUIRED/);
   permission = 'VIEW';
@@ -200,6 +200,8 @@ test('HTML service serves static setup and browser renders with textContent', ()
   assert.equal(template.initialView, 'overview');
   assert.ok(t.c.doGet({parameter:{workflow:'mlc'}}).title.includes('MLC Works'));
   assert.equal(template.initialView, 'mlc');
+  t.c.doGet({parameter:{workflow:'review'}});
+  assert.equal(template.initialView, 'overview');
   t.c.doGet({parameter:{workflow:'../Config'}});
   assert.equal(template.initialView, 'overview');
   const html = require('../scripts/preview-mos-console.cjs').renderConsole();

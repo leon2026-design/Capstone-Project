@@ -2,6 +2,7 @@
 const MOS_PICKUP = {
   daily: 'mosDailyPickup_', batch: 'mosPickupBatch_', clock: 'MOS_PICKUP_DAILY_CLOCK',
   scan: 'mosScanPickup_', scanner: 'MOS_PICKUP_SCAN_CLOCK',
+  due: 'MOS_PICKUP_BATCH_DUE', missed: 'MOS_PICKUP_MISSED_CLOCK',
   ticket: 'MOS_PICKUP_BATCH_CLOCK', active: 'MOS_PICKUP_ACTIVE', item: 'MOS_PICKUP_PDF_',
   status: 'MOS_PICKUP_STATUS', lastResult: 'MOS_PICKUP_LAST_RESULT'
 };
@@ -74,8 +75,12 @@ function mosPickupSchedule_(minutes) {
   let id = '';
   if (minutes) {
     id = ScriptApp.newTrigger(MOS_PICKUP.batch).timeBased().after(minutes * 60000).create().getUniqueId();
-    p.setProperty(MOS_PICKUP.ticket, id);
-  } else p.deleteProperty(MOS_PICKUP.ticket);
+    p.setProperties({[MOS_PICKUP.ticket]: id, [MOS_PICKUP.due]: String(Date.now() + minutes * 60000)}, false);
+  } else {
+    p.deleteProperty(MOS_PICKUP.ticket);
+    p.deleteProperty(MOS_PICKUP.due);
+  }
+  p.deleteProperty(MOS_PICKUP.missed);
   const triggers = ScriptApp.getProjectTriggers();
   mosPickupDeleteTimers_(MOS_PICKUP.batch, id, triggers);
   // The worker keeps its own cadence. Only a live queue needs a folder watcher.
@@ -90,7 +95,8 @@ function mosGetPickupStatus() {
   const entries = mosPickupEntries_(p.getProperties());
   const status = (p.getProperty(MOS_PICKUP.status) || '').replace(/^(Started|Processing) [\s\S]*/, '$1 a report.');
   const lastResult = (p.getProperty(MOS_PICKUP.lastResult) || '').replace(/^[\s\S]*: (Report complete\.|Duplicate report skipped\.)$/, '$1');
-  const result = {enabled: !!p.getProperty(MOS_PICKUP.clock), message: status, lastResult,
+  const result = {enabled: !!p.getProperty(MOS_PICKUP.clock), lastResult,
+    message: active && mosPickupOverdue_(p) ? 'Waiting for the next recovery check.' : status,
     queuedCount: entries.filter(entry => !entry.attention && entry.id !== active).length};
   const held = entries.filter(entry => entry.attention);
   if (held.length) result.attention = {count: held.length, token: held[0].requestId, code: held[0].attention};
@@ -186,18 +192,23 @@ function mosDailyPickup_(event) {
 
 // Old installations can still have an all-day scanner. Retire it before opening Drive.
 function mosScanPickup_(event) {
-  return mosDocumentLock_(() => {
+  // This clock repeats. Skip contention instead of competing with a sheet write.
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(1000)) return;
+  try {
     const p = PropertiesService.getScriptProperties();
     if (!event || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.scanner)) return;
-    if (!p.getProperty(MOS_PICKUP.clock) || !p.getProperty(MOS_PICKUP.ticket) || !mosPickupHasWork_(p)) {
+    if (!p.getProperty(MOS_PICKUP.clock) || !mosPickupHasWork_(p)) {
       return mosPickupStopScanner_(p);
     }
     if (p.getProperty('MOS_DOCUMENT_SWITCH')) return;
     const run = mosDocumentRead_();
     if (run?.state === 'PAUSED') return mosPickupStopScanner_(p);
+    // Repair first, so even a slow folder read cannot strand the worker.
+    const legacyExpired = run?.scheduled && run.lease?.expiresAt <= Date.now() && !p.getProperty(MOS_PICKUP.due);
+    if (legacyExpired || !mosPickupHasTicket_(p)) mosPickupSchedule_(1);
     mosPickupScanInput_(p, mosDocumentContext_(), run);
-    if (!mosPickupHasTicket_(p)) mosPickupSchedule_(1);
-  });
+  } finally { lock.releaseLock(); }
 }
 
 function mosPickupScanInput_(p, ctx, run) {
@@ -232,9 +243,17 @@ function mosPickupEntries_(properties) {
     .sort((a,b) => a.at - b.at || (a.created || a.at) - (b.created || b.at) || a.id.localeCompare(b.id));
 }
 
+// A fired one-shot can still appear in getProjectTriggers(). The UID fences
+// late deliveries and failed lock attempts from superseding a newer timer.
+function mosPickupOverdue_(p) {
+  const id = p.getProperty(MOS_PICKUP.ticket);
+  const due = Number(p.getProperty(MOS_PICKUP.due));
+  return !!id && (p.getProperty(MOS_PICKUP.missed) === id || (due > 0 && Date.now() > due + 120000));
+}
+
 function mosPickupHasTicket_(p) {
   const id = p.getProperty(MOS_PICKUP.ticket);
-  return !!id && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === id && t.getHandlerFunction() === MOS_PICKUP.batch);
+  return !!id && !mosPickupOverdue_(p) && ScriptApp.getProjectTriggers().some(t => t.getUniqueId() === id && t.getHandlerFunction() === MOS_PICKUP.batch);
 }
 
 function mosPickupNext_(p) {
@@ -358,7 +377,26 @@ function mosPickupFindInInput_(input, id) {
 
 function mosPickupBatch_(event) {
   const p = PropertiesService.getScriptProperties();
-  const work = mosDocumentLock_(() => {
+  const work = mosPickupClaim_(p, event);
+  if (!work) return;
+  if (work.idle) {
+    if (typeof mosStorageDaily_ === 'function') mosStorageDaily_(work.daily);
+    return;
+  }
+  mosPickupProcess_(p, work);
+}
+
+function mosPickupClaim_(p, event) {
+  // Retry acquisition only. Never replay a callback that already entered the lock.
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000) && !lock.tryLock(10000)) {
+    if (event && String(event.triggerUid) === p.getProperty(MOS_PICKUP.ticket)) {
+      p.setProperty(MOS_PICKUP.missed, String(event.triggerUid));
+      console.warn('Pickup lock busy. The active scanner will replace this timer.');
+    }
+    return;
+  }
+  try {
     if (!event || !p.getProperty(MOS_PICKUP.clock) || String(event.triggerUid) !== p.getProperty(MOS_PICKUP.ticket)) return;
     const job = mosPickupNext_(p);
     if (!job) {
@@ -366,13 +404,17 @@ function mosPickupBatch_(event) {
       p.setProperty(MOS_PICKUP.status, 'Pickup queue complete.');
       return {idle: true, daily: p.getProperty(MOS_PICKUP.clock)};
     }
+    const run = p.getProperty('MOS_DOCUMENT_SWITCH') ? null : mosDocumentRead_();
+    if (run?.scheduled && run.documentId === job.id && run.state === 'RUNNING' && run.lease &&
+        (run.lease.expiresAt > Date.now() || mosDocumentEngineBusy_(run))) {
+      mosPickupSchedule_(1);
+      return;
+    }
     return {job, recovery: mosPickupSchedule_(8)};
-  });
-  if (!work) return;
-  if (work.idle) {
-    if (typeof mosStorageDaily_ === 'function') mosStorageDaily_(work.daily);
-    return;
-  }
+  } finally { lock.releaseLock(); }
+}
+
+function mosPickupProcess_(p, work) {
   let delay = 1, message, failure;
   try { message = mosPickupStep_(p, work.job); }
   catch (error) {

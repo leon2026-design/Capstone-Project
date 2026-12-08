@@ -113,7 +113,12 @@ function runMarketingAgent() {
   marketingResetExtractionUsage_();
   try {
     marketingInitialize_();
+    const scheduled = typeof MOS_DOCUMENT_EXECUTION !== 'undefined' && MOS_DOCUMENT_EXECUTION?.pickupId;
+    if (scheduled && MOS_DOCUMENT_EXECUTION.startedAt) run.startedAt = MOS_DOCUMENT_EXECUTION.startedAt;
     const stats = processNewPDFs(run);
+    // A partial scheduled PDF hasn't changed contacts. Avoid rebuilding all
+    // historical reviews and actionable contacts after every saved section.
+    if (scheduled && stats.pending && !stats.failed) return stats;
     stats.extraction = MARKETING_EXTRACTION_USAGE;
     marketingWithLock_(() => marketingAssertOwner_(run));
     const props = PropertiesService.getScriptProperties();
