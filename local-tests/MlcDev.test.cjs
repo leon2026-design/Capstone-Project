@@ -26,6 +26,25 @@ test('MLC demo exports one new work with two writers and one primary recording',
   assert.ok(works[3].issues.some(issue => issue.includes('shares')));
 });
 
+test('recording metadata is optional, with title and artist paired when a recording is supplied', () => {
+  const code = context();
+  const rows = code.fixture();
+  rows.Recordings = [];
+  let work = code.review(rows)[0];
+  assert.equal(work.exportRows.length, 2);
+  assert.equal(work.exportRows[0].slice(17).join(''), '');
+
+  rows.Recordings = [['TEST-001', 'Radio mix', 'Example artist', '', '', 'YES']];
+  work = code.review(rows)[0];
+  assert.equal(work.exportRows.length, 2);
+  assert.equal(work.exportRows[0][19], '');
+
+  rows.Recordings[0][2] = '';
+  work = code.review(rows)[0];
+  assert.equal(work.exportRows.length, 0);
+  assert.ok(work.issues.some(issue => issue.includes('both recording title and artist')));
+});
+
 test('failed lookups, an existing code, and out-of-range shares are excluded', () => {
   const code = context();
   const rows = code.fixture();

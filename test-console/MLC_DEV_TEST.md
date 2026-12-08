@@ -5,6 +5,10 @@ with `?workflow=mlc`. Use **Prepare new registrations** for workbook preparation
 and **Review existing works** for checking Song Codes and possible claims.
 The test never signs in to the MLC Member Hub or submits a work.
 
+A work may be exported without recording details. If a primary recording is
+supplied, enter its title and artist together. An ISRC is optional and is
+validated when supplied.
+
 Search manually in The MLC by work title or writer name. Compare the writer
 credits before recording a lookup decision in the Sheet. In BMI Songview,
 **Coming For My Job** is Brad's example for checking the publisher IPI. Verify

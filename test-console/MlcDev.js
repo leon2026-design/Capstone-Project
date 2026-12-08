@@ -107,7 +107,7 @@ function mosMlcReviewWorks_(rows) {
   }
   return works.map(([id, title, lookup, songCode, iswc, approved]) => {
     const writers = writerRows.filter(row => row[0] === id);
-    const recordings = recordingRows.filter(row => row[0] === id);
+    const recordings = recordingRows.filter(row => row[0] === id && row.slice(1).some(Boolean));
     const primary = recordings.filter(row => row[5] === 'YES');
     const issues = [];
     if (!/^Fictional\b/i.test(title)) issues.push('Use a fictional work title in MOS DEV.');
@@ -134,10 +134,13 @@ function mosMlcReviewWorks_(rows) {
       shareHundredths += Math.round(amount * 100);
     }
     if (badShare || shareHundredths > 10000) issues.push('Review the controlled collection shares and publisher IPIs.');
-    if (primary.length !== 1 || primary.some(([,track, artist, isrc]) =>
-      !track || !artist || !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc))) issues.push('Select one reviewed primary recording with a valid ISRC.');
+    if (recordings.length && primary.length !== 1) issues.push('Select one primary recording for export.');
+    for (const [,track, artist, isrc] of primary) {
+      if (!track || !artist) issues.push('Enter both recording title and artist for the primary recording.');
+      if (isrc && !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)) issues.push('Check the primary recording ISRC.');
+    }
     const exportRows = issues.length ? [] : writers.map(([,last, first, writerIpi, role, publisher, publisherIpi, share], i) => {
-      const [,track, artist, isrc, label] = primary[0];
+      const [,track = '', artist = '', isrc = '', label = ''] = primary[0] || [];
       return [i ? '' : title, '', i ? '' : id, i ? '' : iswc, '', '',
         last, first, writerIpi, role, '', publisher, publisherIpi, '', '', '',
         share ? Number(share) : '', i ? '' : track, i ? '' : artist, i ? '' : isrc, i ? '' : label];
