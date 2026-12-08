@@ -11,25 +11,26 @@ function mosPickupEntry_(file) {
   return {id: file.getId(), at: Date.now(), created: file.getDateCreated().getTime(), requestId: Utilities.getUuid()};
 }
 
-function mosUploadPickupReport(form) {
+function mosUploadPickupReport(report) {
+  let stage = 'VALIDATION';
   try {
     const email = Session.getActiveUser().getEmail();
     mosDocumentRequire_(email, 'REPORT_UPLOAD_ACCESS_REQUIRED');
-    const blob = form?.report;
-    mosDocumentRequire_(blob && typeof blob.getBytes === 'function', 'SELECT_ONE_PDF');
-    const name = String(blob.getName() || '').split(/[\\/]/).pop().trim();
+    mosDocumentRequire_(report && typeof report.name === 'string' && typeof report.base64 === 'string', 'SELECT_ONE_PDF');
+    const name = report.name.split(/[\\/]/).pop().trim();
     mosDocumentRequire_(name.length <= 200 && /\.pdf$/i.test(name) && !/[\x00-\x1f\x7f]/.test(name), 'SELECT_ONE_PDF');
-    const bytes = blob.getBytes();
+    mosDocumentRequire_(report.base64.length <= Math.ceil(MOS_PICKUP_UPLOAD_MAX / 3) * 4, 'REPORT_UPLOAD_TOO_LARGE');
+    mosDocumentRequire_(/^([A-Za-z0-9+/]+)={0,2}$/.test(report.base64) && report.base64.length % 4 === 0, 'INVALID_PDF');
+    const bytes = Utilities.base64Decode(report.base64);
     mosDocumentRequire_(bytes.length <= MOS_PICKUP_UPLOAD_MAX, 'REPORT_UPLOAD_TOO_LARGE');
     mosDocumentRequire_(String.fromCharCode(...bytes.slice(0, 5)) === '%PDF-', 'INVALID_PDF');
     const digest = marketingFullDigest_(bytes);
     return mosDocumentLock_(() => {
+      stage = 'CONFIGURATION';
       const ctx = mosDocumentContext_();
       const access = String(ctx.input.getAccess(email));
       mosDocumentRequire_(['OWNER', 'EDIT', 'ORGANIZER', 'FILE_ORGANIZER'].includes(access), 'REPORT_UPLOAD_ACCESS_REQUIRED');
-      if (marketingContentOriginal_(digest.slice(0, 16), '', digest)) {
-        return {ok: true, duplicate: true, pickup: mosGetPickupStatus()};
-      }
+      stage = 'DUPLICATE_CHECK';
       const p = PropertiesService.getScriptProperties();
       const files = ctx.input.getFilesByType('application/pdf');
       let matchingFile;
@@ -45,13 +46,20 @@ function mosUploadPickupReport(form) {
           }
         }
       }
+      if (marketingContentOriginal_(digest.slice(0, 16), '', digest)) {
+        return {ok: true, duplicate: true, pickup: mosGetPickupStatus()};
+      }
       // Reuse an identical file already in Input, including a prior upload whose queue write failed.
-      const file = matchingFile || ctx.input.createFile(blob.setName(name).setContentType('application/pdf'));
+      stage = 'SAVE_TO_DRIVE';
+      const file = matchingFile || ctx.input.createFile(Utilities.newBlob(bytes, 'application/pdf', name));
+      stage = 'REGISTER_QUEUE';
       p.setProperty(MOS_PICKUP.item + file.getId(), JSON.stringify(mosPickupEntry_(file)));
       return {ok: true, duplicate: false, pickup: mosGetPickupStatus()};
     });
   } catch (error) {
-    return {ok: false, code: mosDocumentSafeCode_(error)};
+    const code = mosDocumentSafeCode_(error);
+    console.warn('Report upload ' + stage + ' ' + code);
+    return {ok: false, code, stage};
   }
 }
 

@@ -85,6 +85,12 @@ test('report picker and drop zone both require explicit submission to the queue'
   await expect(page.locator('#report-upload-message')).toHaveText('PDF added to the queue. Daily pickup is off.');
   const methods = await calls();
   expect(methods.filter((method: string) => method === 'mosUploadPickupReport')).toHaveLength(2);
+  const payloads = await page.evaluate(() => (window as any).testCalls.filter(
+    (call: {method:string}) => call.method === 'mosUploadPickupReport').map(
+      (call: {args:unknown[]}) => call.args[0]));
+  expect(payloads).toEqual(['picked.pdf', 'dropped.pdf'].map(name => ({
+    name, base64: Buffer.from('%PDF-1.7').toString('base64')
+  })));
   expect(methods).not.toContain('mosSetDailyPickup');
   expect(methods).not.toContain('mosStartDocumentTest');
 });

@@ -470,12 +470,21 @@ const reports = (() => {
       REPORT_UPLOAD_ACCESS_REQUIRED: 'Sign in with an account that can add files to the report Input folder.',
       REPORT_UPLOAD_TOO_LARGE: 'This PDF exceeds 10 MB.',
       SELECT_ONE_PDF: 'Choose one PDF.',
-      INVALID_PDF: 'This file does not have a valid PDF header.'
+      INVALID_PDF: 'This file does not have a valid PDF header.',
+      DUPLICATE_REPORT_HISTORY_MISSING: 'This PDF matches a previous upload whose saved import could not be verified. Review its history before retrying.',
+      LOCK_BUSY_RETRYABLE: 'The queue is busy. Try again in a moment.'
     };
     let result;
     try {
-      result = await rpc(server => server.mosUploadPickupReport(reportForm));
-      if (!result.ok) throw Error(messages[result.code] || 'Could not confirm the upload. Try again to check whether it was queued.');
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+        reader.onerror = () => reject(Error('READ_FAILED'));
+        reader.readAsDataURL(file);
+      });
+      result = await rpc(server => server.mosUploadPickupReport({name: file.name, base64: data}));
+      if (!result.ok) throw Error(messages[result.code] ||
+        'Upload stopped at ' + result.stage.toLowerCase().replaceAll('_', ' ') + ' (' + result.code + ').');
       pickup = result.pickup;
       lastPickup = Date.now();
       el('pickup-error').textContent = '';

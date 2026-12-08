@@ -41,13 +41,14 @@ test('web PDF upload requires Input edit access and queues identical contents on
   files.push(file);
   return file;
  };
- const blob = (name, contents) => ({getName: () => name, getBytes: () => Buffer.from(contents),
-  setName() { return this; }, setContentType() { return this; }});
- const upload = name => t.c.mosUploadPickupReport({report: blob(name, '%PDF-1.7 mock')});
+ t.c.Utilities.base64Decode = value => Buffer.from(value, 'base64');
+ t.c.Utilities.newBlob = bytes => ({getBytes: () => bytes});
+ const request = (name, contents) => ({name, base64: Buffer.from(contents).toString('base64')});
+ const upload = name => t.c.mosUploadPickupReport(request(name, '%PDF-1.7 mock'));
  assert.equal(upload('Report.pdf').code, 'REPORT_UPLOAD_ACCESS_REQUIRED');
  assert.equal(files.length, 0);
  access = 'EDIT';
- assert.equal(t.c.mosUploadPickupReport({report: blob('Fake.pdf', 'text')}).code, 'INVALID_PDF');
+ assert.equal(t.c.mosUploadPickupReport(request('Fake.pdf', 'text')).code, 'INVALID_PDF');
  const result = upload('Report.pdf');
  assert.equal(result.ok, true, result.code);
  assert.equal(result.pickup.queuedCount, 1);
