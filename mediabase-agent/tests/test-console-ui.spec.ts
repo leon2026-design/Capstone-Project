@@ -48,6 +48,7 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
             {id:'fixture',platform:'SoundCloud',status:'PENDING_REVIEW',source:'https://example.test/profile',
               evidence:[{type:'Bio',value:'Fixture alias',status:'Confirmed'}]}]}]}:
           key==='mosGetTestDashboard'?{ready,workerOnline:ready,jobs:[]}:
+          key==='mosUploadPickupReport'?{ok:true,duplicate:false,pickup:{enabled:false,queuedCount:4}}:
           key==='mosGetPickupStatus'?{enabled:true,queuedCount:3,storage:{contactsCells:1200,extractionCells:950,
             extractionMs:6200,researchMs:null,archive:{mode:'preview',count:2}}}:
           key==='mosQueueTest'?{ok:true,jobId:args[2],state:'QUEUED'}:{};
@@ -59,6 +60,35 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
   await openView(page, 'overview');
   await page.getByRole('button', {name: 'Open reports'}).click();
 }
+test('report picker and drop zone both require explicit submission to the queue', async ({page}) => {
+  await consolePage(page, true);
+  const picker = page.getByLabel('Choose PDF');
+  const add = page.getByRole('button', {name:'Add to queue'});
+  await expect(add).toBeDisabled();
+  await picker.setInputFiles({name:'picked.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')});
+  await expect(page.locator('#report-selected')).toContainText('picked.pdf');
+  await add.click();
+  await expect(page.locator('#report-upload-message')).toHaveText('PDF added to the queue. Daily pickup is off.');
+  await expect(page.locator('#pickup-queue')).toHaveText('4 reports waiting');
+  await expect(add).toBeDisabled();
+  const drop = await page.evaluateHandle(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['%PDF-1.7'], 'dropped.pdf', {type:'application/pdf'}));
+    return files;
+  });
+  await page.locator('#report-drop').dispatchEvent('drop', {dataTransfer:drop});
+  await expect(page.locator('#report-selected')).toContainText('dropped.pdf');
+  const calls = () => page.evaluate(() => (window as any).testCalls.map((call: {method:string}) => call.method));
+  expect((await calls()).filter((method: string) => method === 'mosUploadPickupReport')).toHaveLength(1);
+  await add.click();
+  await expect(add).toBeDisabled();
+  await expect(page.locator('#report-upload-message')).toHaveText('PDF added to the queue. Daily pickup is off.');
+  const methods = await calls();
+  expect(methods.filter((method: string) => method === 'mosUploadPickupReport')).toHaveLength(2);
+  expect(methods).not.toContain('mosSetDailyPickup');
+  expect(methods).not.toContain('mosStartDocumentTest');
+});
+
 test('contact cards show evidence and save a decision with the operator note', async ({page}) => {
   await consolePage(page, true);
   await page.getByText('Contact review', {exact: true}).click();

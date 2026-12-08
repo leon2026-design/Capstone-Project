@@ -52,6 +52,16 @@
     </div>
     <p id="attention-help" hidden></p>
     <p id="daily-status"></p>
+    <form id="report-upload">
+      <div id="report-drop" class="report-drop">
+        <p>Drop one PDF here, up to 10 MB.</p>
+        <label for="report-file">Choose PDF</label>
+        <input id="report-file" name="report" type="file" accept=".pdf,application/pdf" aria-describedby="report-upload-message">
+        <p id="report-selected"></p>
+        <button id="add-report" class="primary" type="submit" disabled>Add to queue</button>
+      </div>
+      <p id="report-upload-message" role="status"></p>
+    </form>
     <details class="help">
       <summary>Schedule and latest result</summary>
       <p>MOS checks DEV Input around 4 p.m. Eastern and processes queued PDFs one at a time in the background. While processing, MOS checks for new PDFs about every five minutes. After the queue finishes, new uploads wait for the next daily pickup. Paid extraction and research have no dollar cap.</p>
@@ -409,9 +419,87 @@ const reports = (() => {
     renderStorage(state.storage);
   }
 
+  const reportForm = el('report-upload');
+  const reportPicker = el('report-file');
+  const reportDrop = el('report-drop');
+  const addReport = el('add-report');
+  const uploadMessage = el('report-upload-message');
+  const reportLimit = 10 * 1024 * 1024;
+  let uploading = false;
+
+  function selectReport(file) {
+    const valid = file && /\.pdf$/i.test(file.name) && file.size > 0 && file.size <= reportLimit;
+    addReport.disabled = uploading || !valid;
+    el('report-selected').textContent = valid
+      ? file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(2) + ' MB' : '';
+    uploadMessage.textContent = file && !valid ? 'Choose one PDF up to 10 MB.' : '';
+    if (!valid) reportPicker.value = '';
+  }
+  reportPicker.onchange = () => selectReport(reportPicker.files[0]);
+  reportDrop.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (!uploading) reportDrop.classList.add('dragging');
+  });
+  reportDrop.addEventListener('dragleave', event => {
+    if (!reportDrop.contains(event.relatedTarget)) reportDrop.classList.remove('dragging');
+  });
+  reportDrop.addEventListener('drop', event => {
+    event.preventDefault();
+    reportDrop.classList.remove('dragging');
+    if (uploading) return;
+    if (event.dataTransfer.files.length !== 1) {
+      selectReport();
+      uploadMessage.textContent = 'Drop one PDF at a time.';
+      return;
+    }
+    reportPicker.files = event.dataTransfer.files;
+    selectReport(reportPicker.files[0]);
+  });
+  reportForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (uploading || addReport.disabled) return;
+    if (queueBusy) {
+      uploadMessage.textContent = 'The queue is updating. Try again in a moment.';
+      return;
+    }
+    uploading = true;
+    const file = reportPicker.files[0];
+    const restore = loading(addReport, 'Adding…');
+    uploadMessage.textContent = 'Uploading PDF…';
+    const messages = {
+      REPORT_UPLOAD_ACCESS_REQUIRED: 'Sign in with an account that can add files to the report Input folder.',
+      REPORT_UPLOAD_TOO_LARGE: 'This PDF exceeds 10 MB.',
+      SELECT_ONE_PDF: 'Choose one PDF.',
+      INVALID_PDF: 'This file does not have a valid PDF header.'
+    };
+    let result;
+    try {
+      result = await rpc(server => server.mosUploadPickupReport(reportForm));
+      if (!result.ok) throw Error(messages[result.code] || 'Could not confirm the upload. Try again to check whether it was queued.');
+      pickup = result.pickup;
+      lastPickup = Date.now();
+      el('pickup-error').textContent = '';
+      renderQueue(pickup);
+      overview();
+    } catch (error) {
+      // Server codes are mapped above; transport failures may contain raw server details.
+      result = {ok: false, message: result?.ok === false ? error.message :
+        'Could not confirm the upload. Try again to check whether it was queued.'};
+    } finally {
+      uploading = false;
+      restore();
+    }
+    if (result.ok && reportPicker.files[0] === file) reportPicker.value = '';
+    selectReport(reportPicker.files[0]);
+    if (result?.ok) {
+      uploadMessage.textContent = result.duplicate ? 'This PDF was already added or processed.' :
+        (pickup.enabled ? 'PDF added to the queue.' : 'PDF added to the queue. Daily pickup is off.');
+    } else uploadMessage.textContent = result.message;
+  });
+
   const queueButtons = ['daily-on', 'daily-off', 'retry-held', 'queue-refresh'];
   async function queue(action = 'queue-refresh') {
-    if (queueBusy || document.hidden) return;
+    if (queueBusy || uploading || document.hidden) return;
     if (action === 'daily-on' && !confirm('Enable automatic processing for PDFs in MOS DEV Input using the shared extraction spreadsheet and contacts database? Extraction and research use paid API calls with no spending cap.')) return;
     if (action === 'retry-held' && !confirm('Retry the oldest held report from its saved checkpoint? Paid requests may resume with no spending cap.')) return;
     queueBusy = true;

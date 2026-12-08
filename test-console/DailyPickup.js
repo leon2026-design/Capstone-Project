@@ -5,6 +5,55 @@ const MOS_PICKUP = {
   ticket: 'MOS_PICKUP_BATCH_CLOCK', active: 'MOS_PICKUP_ACTIVE', item: 'MOS_PICKUP_PDF_',
   status: 'MOS_PICKUP_STATUS', lastResult: 'MOS_PICKUP_LAST_RESULT'
 };
+const MOS_PICKUP_UPLOAD_MAX = 10 * 1024 * 1024;
+
+function mosPickupEntry_(file) {
+  return {id: file.getId(), at: Date.now(), created: file.getDateCreated().getTime(), requestId: Utilities.getUuid()};
+}
+
+function mosUploadPickupReport(form) {
+  try {
+    const email = Session.getActiveUser().getEmail();
+    mosDocumentRequire_(email, 'REPORT_UPLOAD_ACCESS_REQUIRED');
+    const blob = form?.report;
+    mosDocumentRequire_(blob && typeof blob.getBytes === 'function', 'SELECT_ONE_PDF');
+    const name = String(blob.getName() || '').split(/[\\/]/).pop().trim();
+    mosDocumentRequire_(name.length <= 200 && /\.pdf$/i.test(name) && !/[\x00-\x1f\x7f]/.test(name), 'SELECT_ONE_PDF');
+    const bytes = blob.getBytes();
+    mosDocumentRequire_(bytes.length <= MOS_PICKUP_UPLOAD_MAX, 'REPORT_UPLOAD_TOO_LARGE');
+    mosDocumentRequire_(String.fromCharCode(...bytes.slice(0, 5)) === '%PDF-', 'INVALID_PDF');
+    const digest = marketingFullDigest_(bytes);
+    return mosDocumentLock_(() => {
+      const ctx = mosDocumentContext_();
+      const access = String(ctx.input.getAccess(email));
+      mosDocumentRequire_(['OWNER', 'EDIT', 'ORGANIZER', 'FILE_ORGANIZER'].includes(access), 'REPORT_UPLOAD_ACCESS_REQUIRED');
+      if (marketingContentOriginal_(digest.slice(0, 16), '', digest)) {
+        return {ok: true, duplicate: true, pickup: mosGetPickupStatus()};
+      }
+      const p = PropertiesService.getScriptProperties();
+      const files = ctx.input.getFilesByType('application/pdf');
+      let matchingFile;
+      while (files.hasNext()) {
+        const file = files.next();
+        if (!file.isTrashed() && file.getSize() === bytes.length &&
+            marketingFullDigest_(file.getBlob().getBytes()) === digest) {
+          matchingFile = file;
+          const id = file.getId();
+          if (p.getProperty(MOS_PICKUP.item + id) || p.getProperty(MOS_DOCUMENT_CANCELLED_FILE + id) ||
+              mosDocumentRead_()?.documentId === id) {
+            return {ok: true, duplicate: true, pickup: mosGetPickupStatus()};
+          }
+        }
+      }
+      // Reuse an identical file already in Input, including a prior upload whose queue write failed.
+      const file = matchingFile || ctx.input.createFile(blob.setName(name).setContentType('application/pdf'));
+      p.setProperty(MOS_PICKUP.item + file.getId(), JSON.stringify(mosPickupEntry_(file)));
+      return {ok: true, duplicate: false, pickup: mosGetPickupStatus()};
+    });
+  } catch (error) {
+    return {ok: false, code: mosDocumentSafeCode_(error)};
+  }
+}
 
 function mosPickupDeleteTimers_(handler, keepId, triggers = ScriptApp.getProjectTriggers()) {
   triggers.filter(t => t.getHandlerFunction() === handler &&
@@ -155,8 +204,7 @@ function mosPickupScanInput_(p, ctx, run) {
         (run?.documentId === id && run.state !== 'COMPLETE')) continue;
     // Use creation time to order uploads first seen on the same scan. Moves into this
     // folder between scans do not expose an exact arrival time through DriveApp.
-    additions[key] = JSON.stringify({id, at,
-      created: file.getDateCreated().getTime(), requestId: Utilities.getUuid()});
+    additions[key] = JSON.stringify({...mosPickupEntry_(file), at});
   }
   if (Object.keys(additions).length) p.setProperties(additions, false);
   const active = existing[MOS_PICKUP.active];

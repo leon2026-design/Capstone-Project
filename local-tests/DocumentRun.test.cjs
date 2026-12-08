@@ -24,6 +24,43 @@ function fixture(){
  return {...t,c,p,ctx,pdf,batches,realContext,legacy,errors,paid:()=>paid,archive:()=>folder='OUTPUT',changePdf:()=>bytes='changed'};
 }
 function start(t){const s=t.c.mosStartDocumentTest();assert.equal(s.ready,true,JSON.stringify(s));return s.run.runId;}
+test('web PDF upload requires Input edit access and queues identical contents only once without starting processing', () => {
+ const t = fixture();
+ const files = [];
+ let access = 'VIEW';
+ t.c.Session = {getActiveUser: () => ({getEmail: () => 'uploader@example.test'})};
+ t.ctx.input.getAccess = () => access;
+ t.ctx.input.getFilesByType = () => {
+  const items = files.values();
+  let next = items.next();
+  return {hasNext: () => !next.done, next: () => { const file = next.value; next = items.next(); return file; }};
+ };
+ t.ctx.input.createFile = blob => {
+  const file = {getId: () => 'UPLOADED_PDF', getDateCreated: () => new Date(t.clock.now),
+   getBlob: () => blob, getSize: () => blob.getBytes().length, isTrashed: () => false};
+  files.push(file);
+  return file;
+ };
+ const blob = (name, contents) => ({getName: () => name, getBytes: () => Buffer.from(contents),
+  setName() { return this; }, setContentType() { return this; }});
+ const upload = name => t.c.mosUploadPickupReport({report: blob(name, '%PDF-1.7 mock')});
+ assert.equal(upload('Report.pdf').code, 'REPORT_UPLOAD_ACCESS_REQUIRED');
+ assert.equal(files.length, 0);
+ access = 'EDIT';
+ assert.equal(t.c.mosUploadPickupReport({report: blob('Fake.pdf', 'text')}).code, 'INVALID_PDF');
+ const result = upload('Report.pdf');
+ assert.equal(result.ok, true, result.code);
+ assert.equal(result.pickup.queuedCount, 1);
+ assert.equal(result.pickup.enabled, false);
+ assert.equal(upload('Renamed.pdf').duplicate, true);
+ assert.equal(files.length, 1);
+ delete t.p.MOS_PICKUP_PDF_UPLOADED_PDF;
+ assert.equal(upload('Retry.pdf').pickup.queuedCount, 1);
+ assert.equal(files.length, 1);
+ assert.equal(t.paid(), 0);
+ assert.equal(t.p.MOS_PICKUP_BATCH_CLOCK, undefined);
+});
+
 function importReport(t){const id=start(t);const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.phase,'RESEARCH',JSON.stringify(s));return id;}
 test('read-only status does not start extraction or create run state',()=>{const t=fixture();const s=t.c.mosGetDocumentStatus();assert.equal(s.run,null);assert.equal(t.paid(),0);assert.equal(t.p.MOS_DOCUMENT_RUN,undefined);});
 test('start is idempotent and does not perform paid work',()=>{const t=fixture();const id=start(t);assert.equal(start(t),id);assert.equal(t.paid(),0);});

@@ -97,3 +97,12 @@ source, unexpected columns, formulas, notes, or a mismatched archive copy stops
 maintenance. Check the Apps Script execution log if the archive stays pending.
 The maintenance path only operates on the Marketing error log. Contacts,
 report fingerprints, import links, usage, jobs, and review evidence are retained.
+### Add a PDF from Reports
+
+In **Reports → Daily pickup**, choose or drop one PDF up to 10 MB and select
+**Add to queue**. Sign in with an account that can edit the configured report
+Input folder. Confirm the waiting count increases, then add the same PDF under
+a different filename and verify the count stays the same.
+
+When Daily pickup is off, the PDF waits in the queue. Uploading a file does not
+enable pickup or start a paid request. Enable pickup only for an approved run.

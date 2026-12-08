@@ -61,6 +61,10 @@
   .theme-toggle { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); cursor: pointer }
   .theme-toggle input { margin: 0; accent-color: var(--primary) }
   .contact-cards { display: grid; gap: 12px }
+  .report-drop { display: grid; justify-items: start; gap: 8px; border: 1px dashed var(--edge); border-radius: 6px; padding: 14px }
+  .report-drop.dragging { border-color: var(--primary); background: var(--active) }
+  .report-drop input { max-width: 100%; color: var(--ink) }
+  #report-upload-message { margin-top: 8px }
   .contact-review-note { display: block; width: 100%; margin: 8px 0; padding: 8px; color: var(--ink); background: var(--surface); border: 1px solid var(--edge); font: inherit }
   * { box-sizing: border-box }
   [hidden] { display: none !important }
