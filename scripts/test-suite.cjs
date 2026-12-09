@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
+const { safeEnv } = require('../mediabase-agent/scripts/local-environment.cjs');
 const ROOT = path.resolve(__dirname, '..');
 const MB = path.join(ROOT, 'mediabase-agent');
 const QUICK_MARKET = [
@@ -29,11 +30,6 @@ function options(args) {
   if (result.audio && result.workflow === 'market') throw Error('--audio requires audio or integrated.');
   if (result.output && !path.isAbsolute(result.output)) throw Error('--output must be an absolute directory.');
   return result;
-}
-
-function safeEnv(env) {
-  return Object.fromEntries(Object.entries(env).filter(([key]) =>
-    !/key|token|secret|password|credential|^NODE_OPTIONS$|^NODE_TEST_|^OPENAI|^GEMINI|^GOOGLE_APPLICATION|^PLAYWRIGHT_HTML_OPEN$/i.test(key)));
 }
 
 function plan(o) {

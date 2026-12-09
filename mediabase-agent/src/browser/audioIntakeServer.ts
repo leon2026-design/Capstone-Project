@@ -12,7 +12,7 @@ import { compareFormState, type ExpectedFormState, type ObservedFormState } from
 import { validateAudioFormReview, type AudioFormReview } from "../audio/audioFormPreparation";
 import { createReleaseHistory, type ReleaseOutcome } from "./releaseHistory";
 
-const { safeEnv } = require("../../../scripts/test-suite.cjs") as {
+const { safeEnv } = require("../../scripts/local-environment.cjs") as {
   safeEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv
 };
 
@@ -140,7 +140,7 @@ export async function startAudioIntake(options: {
   const livePreview = options.livePreview ??
     (process.env.MEDIABASE_LIVE_FORM_PREVIEW === "true" ? createLiveFormPreview() : undefined);
   let liveBusy = false, latestPreparedId = "";
-  const previews = new Map<string, { plan: ExpectedFormState; expires: number; verified: boolean; recordingYear: string | null }>();
+  const previews = new Map<string, { plan: ExpectedFormState; expires: number; verified: boolean; staged?: boolean; recordingYear: string | null }>();
   const expiryTimer = setInterval(() => {
     for (const [id, item] of previews) if (item.expires < Date.now()) previews.delete(id);
   }, 60_000);
@@ -241,6 +241,8 @@ export async function startAudioIntake(options: {
         return json(res, 403, { error: "SESSION_REQUIRED" });
       }
       const liveRelease = path === "/api/live-release";
+      const submitNow = liveRelease && req.headers["x-confirm-submit-now"] === "true";
+      const batch = submitNow && req.headers["x-submit-staged"] === "true";
       if (liveRelease && (req.headers["x-confirm-live-release"] !== "true" || req.headers["content-type"] !== "application/octet-stream")) return json(res, 400, { error: "LIVE_RELEASE_CONFIRMATION_REQUIRED" });
       if (!livePreview) return json(res, 409, { error: "LIVE_PREVIEW_DISABLED" });
       if (liveBusy || busy) return json(res, 409, { error: "LIVE_PREVIEW_BUSY" });
@@ -256,7 +258,7 @@ export async function startAudioIntake(options: {
           }
           const saved = previews.get(id);
           const upload = saved?.plan.upload;
-          if (id !== latestPreparedId || !saved?.verified || saved.expires <= Date.now() || !upload) {
+          if (!saved?.verified || (batch ? !saved.staged : id !== latestPreparedId) || saved.expires <= Date.now() || !upload) {
             return json(res, 409, { error: "VERIFIED_LOCAL_PREVIEW_REQUIRED" });
           }
           const name = upload.fileName;
@@ -283,17 +285,24 @@ export async function startAudioIntake(options: {
           if (liveRelease) {
             const attemptId = randomBytes(16).toString("hex");
             await releaseHistory.open({ id: attemptId, fileName: name, artist: saved.plan.text.artist ?? "",
-              title: saved.plan.text.title ?? "", openedAt: new Date().toISOString() });
+              title: saved.plan.text.title ?? "", audioHash: upload.sha256, openedAt: new Date().toISOString() });
             historyId = attemptId;
-            audio.submitted = timestamp => {
+            if (submitNow) audio.beginSubmit = () => releaseHistory.beginSubmit(attemptId, upload.sha256);
+            else audio.submitted = timestamp => {
               void releaseHistory.attempted(attemptId, timestamp).catch(() => {
                 console.error("Could not log the Mediabase upload attempt.");
               });
             };
           }
           const result = await livePreview.open(structuredClone(saved.plan), audio, original, liveRelease);
-          if (result.status !== (liveRelease ? "LIVE_FORM_READY_FOR_OPERATOR" : "LIVE_AUDIO_PREVIEW_VERIFIED")) throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
+          const expectedStatus = submitNow ? "LIVE_SUBMISSION_OUTCOME_UNKNOWN" :
+            liveRelease ? "LIVE_FORM_READY_FOR_OPERATOR" : "LIVE_AUDIO_PREVIEW_VERIFIED";
+          if (result.status !== expectedStatus) throw Error("LIVE_AUDIO_VERIFICATION_FAILED");
           opened = true;
+          if (batch) {
+            previews.delete(id);
+            await livePreview.close().catch(() => undefined);
+          }
           return json(res, 200, original ? { ...result, layout: "original" } : result);
         }
         let size = 0;
@@ -349,8 +358,13 @@ export async function startAudioIntake(options: {
         saved.verified = false;
         const failures = compareFormState(saved.plan, observed);
         saved.verified = failures.length === 0;
+        if (body.stage === true && saved.verified && body.previewId === latestPreparedId) {
+          saved.staged = true;
+          saved.expires = Date.now() + 60 * 60 * 1000;
+        }
         return json(res, 200, {
           verified: failures.length === 0,
+          staged: saved.staged === true && saved.verified,
           failures,
           submissionAttempts: 0,
           readyForSubmission: false

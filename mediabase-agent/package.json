@@ -13,7 +13,9 @@
     "mb10:demo": "tsx scripts/mb10Demo.ts",
     "mb11:demo": "tsx scripts/mb11Demo.ts",
     "mb11:audit": "tsx scripts/mb11SampleAudit.ts",
-    "audio:intake": "node --import tsx scripts/audioIntake.ts"
+    "audio:intake": "node --import tsx scripts/audioIntake.ts",
+    "audio:prepare": "node scripts/prepareAudioIntake.cjs",
+    "audio:check": "node --import tsx scripts/checkAudioIntake.ts"
   },
   "keywords": [],
   "author": "",

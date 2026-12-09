@@ -28,6 +28,7 @@
       <button id="review-contacts" class="primary" hidden>Review contacts</button>
     </div>
   </div>
+  <p id="contact-review-wait" hidden>Contact review opens when this report pauses or finishes.</p>
   <details class="panel" id="contact-review">
     <summary>Contact review</summary>
     <div class="row">
@@ -54,9 +55,9 @@
     <p id="daily-status"></p>
     <form id="report-upload">
       <div id="report-drop" class="report-drop">
-        <p>Drop one PDF here, up to 10 MB.</p>
-        <label for="report-file">Choose PDF</label>
-        <input id="report-file" name="report" type="file" accept=".pdf,application/pdf" aria-describedby="report-upload-message">
+        <p>Drop one PDF, CSV, or DOCX report here, up to 10 MB.</p>
+        <label for="report-file">Choose report</label>
+        <input id="report-file" name="report" type="file" accept=".pdf,.csv,.docx" aria-describedby="report-upload-message">
         <p id="report-selected"></p>
         <button id="add-report" class="primary" type="submit" disabled>Add to queue</button>
       </div>
@@ -64,7 +65,7 @@
     </form>
     <details class="help">
       <summary>Schedule and latest result</summary>
-      <p>MOS checks DEV Input around 4 p.m. Eastern and processes queued PDFs one at a time in the background. While processing, MOS checks for new PDFs about every five minutes. After the queue finishes, new uploads wait for the next daily pickup. Paid extraction and research have no dollar cap.</p>
+      <p>MOS checks DEV Input around 4 p.m. Eastern and processes queued reports one at a time in the background. While processing, MOS checks for new reports about every five minutes. After the queue finishes, new uploads wait for the next daily pickup. Paid extraction and research have no dollar cap.</p>
       <p id="pickup-last-result"></p>
     </details>
   </div>
@@ -97,16 +98,21 @@ const reports = (() => {
   const actions = ['start', 'pause', 'resume', 'cancel'];
   const notes = {
     PAUSE_REQUESTED_WAITING_FOR_BATCH: 'Pausing after this batch.',
+    RECOVERING: 'Waiting for the worker to resume from saved progress.',
+    DELAYED: 'The next batch is overdue. The folder scanner will check the timer.',
+    INTERRUPTED: 'Check the last execution and provider usage before resuming. Saved sections will be kept.',
     PAUSED_BY_USER: 'Paused. Resume when ready.',
     BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING: 'Review this batch before continuing.',
     RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED: 'Review the suggested matches before using them.',
     INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME: 'A batch was interrupted. Check usage before resuming.',
+    REPORT_REFRESH_INTERRUPTED: 'Spreadsheet refresh was interrupted. Resume to finish updating the sheets.',
     NO_PROGRESS_REVIEW_REQUIRED: 'Check research progress and usage before resuming.',
     SHEET_CAPACITY_FAILED: 'Check workbook capacity and permissions, then resume.',
     DUPLICATE_REPORT_SKIPPED: 'Duplicate report skipped.',
     REMOVED_BEFORE_EXTRACTION: 'Report removed before extraction.',
-    DOCUMENT_CONTENT_CHANGED: 'Restore the original report before resuming. Upload revisions as a new PDF.',
+    DOCUMENT_CONTENT_CHANGED: 'Restore the original report before resuming. Upload revisions as a new file.',
     QUEUED_PDF_MOVED_OR_CHANGED: 'Restore the report to its expected folder, then resume.',
+    INVALID_CAMPAIGN_CSV: 'Use a CSV campaign report with a header row and at least one identifiable contact.',
     EXTRACTION_SECTION_FAILED: 'Check the failed section in Apps Script executions before retrying.'
   };
 
@@ -116,6 +122,7 @@ const reports = (() => {
     if (el('pickup-error').textContent) alerts.push('Queue unavailable');
     if (el('report-error').textContent) alerts.push('Check report status');
     if (held) alerts.push(held === 1 ? '1 report needs attention' : held + ' reports need attention');
+    if (ready && run?.health) alerts.push(notes[run.health]);
     if (ready && run?.state === 'PAUSED') alerts.push('Report paused');
     if (ready && run?.state === 'RUNNING' && !run.scheduled && !auto && !run.busy && !acting) alerts.push('Manual report needs review');
     if (pickup?.storage?.needsAttention) alerts.push('Check spreadsheet storage');
@@ -124,7 +131,7 @@ const reports = (() => {
     el('nav-count').hidden = !pickup;
     el('nav-count').textContent = pickup ? pickup.queuedCount + ' waiting' : '';
     const summary = [];
-    if (ready && run?.state === 'RUNNING') summary.push(run.phase === 'EXTRACTION' ? 'Extracting' : 'Researching');
+    if (ready && run?.state === 'RUNNING' && !run.health) summary.push(run.phase === 'EXTRACTION' ? 'Extracting' : 'Researching');
     if (pickup) summary.push(pickup.queuedCount + ' waiting', pickup.enabled ? 'Daily pickup around 4 p.m. Eastern' : 'Daily pickup off');
     el('queue-summary').textContent = summary.join(' · ') || (el('pickup-error').textContent ? 'Refresh the queue in Reports.' : 'Checking the queue…');
     el('report-details').hidden = ['usage', 'sheets', 'storage'].every(id => el(id).hidden);
@@ -134,10 +141,10 @@ const reports = (() => {
     const active = ready && run && !terminal();
     const pausing = run?.code === 'PAUSE_REQUESTED_WAITING_FOR_BATCH';
     const canResume = active && !run.busy && !advancing && !pausing &&
-      (run.state === 'PAUSED' || (!run.scheduled && !auto));
+      (run.health === 'INTERRUPTED' || run.state === 'PAUSED' || (!run.scheduled && !auto));
     const available = {
       start: ready && !run,
-      pause: active && run.state === 'RUNNING' && !pausing,
+      pause: active && run.state === 'RUNNING' && !pausing && run.health !== 'INTERRUPTED',
       resume: canResume,
       cancel: active
     };
@@ -148,7 +155,11 @@ const reports = (() => {
       button.hidden = !available[action];
       button.disabled = acting || button.hidden;
     });
-    const reviewContacts = ready && (run?.candidates > 0 || run?.code === 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED');
+    const reviewLocked = run?.state === 'RUNNING' || run?.busy;
+    el('contact-review').hidden = Boolean(reviewLocked);
+    el('contact-review-wait').hidden = !reviewLocked;
+    if (reviewLocked) el('contact-review').open = false;
+    const reviewContacts = ready && !reviewLocked && (run?.candidates > 0 || run?.code === 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED');
     el('review-contacts').hidden = !reviewContacts;
     el('run-actions').hidden = !reviewContacts && !actions.some(action => available[action]);
     el('manual-input').hidden = !available.start;
@@ -173,9 +184,9 @@ const reports = (() => {
     el('usage').hidden = !run;
     el('sheets').hidden = !run?.contactsUrl && !run?.extractionUrl;
     el('report-title').textContent = !run ? 'Marketing analysis' : run.scheduled ? 'Scheduled report' : 'Manual report';
-    const state = !run ? 'Ready' : run.state === 'CANCELLED' && run.busy ? 'Cancelling' : run.state.toLowerCase();
+    const state = !run ? 'Ready' : run.state === 'CANCELLED' && run.busy ? 'Cancelling' : (run.health || run.state).toLowerCase();
     el('report-state').textContent = state[0].toUpperCase() + state.slice(1);
-    el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' ? 'warning' : '');
+    el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' || run?.health ? 'warning' : '');
     if (!run) return;
     const updated = Date.parse(run.progressAt || run.updatedAt);
     el('run-updated').textContent = Number.isFinite(updated)
@@ -183,7 +194,7 @@ const reports = (() => {
     const extracting = run.phase === 'EXTRACTION';
     const total = extracting ? run.sectionsTotal : run.eligibleContacts;
     const done = extracting ? run.sectionsDone : run.contactsResearched;
-    el('progress-label').textContent = extracting ? 'Extraction · sections' : 'Research · eligible contacts';
+    el('progress-label').textContent = run.refreshStep ? (run.refreshStep === 'FOLLOW_UP' ? 'Updating follow-ups' : 'Updating actionable contacts') : extracting ? 'Extraction · sections' : 'Research · eligible contacts';
     el('progress-label').hidden = terminal() && !total;
     el('progress-count').textContent = total ? done + ' / ' + total + ' · ' + Math.round(done / total * 100) + '%' : '';
     el('document-progress').hidden = !total;
@@ -195,7 +206,7 @@ const reports = (() => {
     });
     el('run-note').textContent = run.state === 'CANCELLED'
       ? (run.busy ? 'Cancelling. An in-flight request may finish and incur charges.' : 'Cancelled. Saved results are kept.')
-      : notes[run.code] || run.code || '';
+      : notes[run.health] || notes[run.code] || run.code || '';
     const u = run.usage;
     metrics('document-usage', {
       'Requests': u.requests, 'Est. cost (USD)': u.estimatedUsd ?? 'Unavailable',
@@ -219,7 +230,7 @@ const reports = (() => {
       el('report-state').textContent = 'Unavailable';
       el('document-status').hidden = true;
       el('usage').hidden = el('sheets').hidden = true;
-      el('report-error').textContent = (data.code || 'Connection interrupted') +
+      el('report-error').textContent = data.code === 'RETRY_HELD_REPORT' ? 'This report is held. Use Retry oldest held report under Daily pickup.' : (data.code || 'Connection interrupted') +
         '. A batch may still be running. Refresh status before taking another action.';
     } else {
       el('report-error').textContent = '';
@@ -270,6 +281,9 @@ const reports = (() => {
     if (acting || el('document-' + action).disabled) return;
     if (action === 'start' && !confirm('Run paid extraction and research for one PDF in DEV Input with NO dollar spending cap? Keep this tab open.' +
       (review ? ' Research pauses for review after each batch of up to five contacts.' : ''))) return;
+    const interrupted = action === 'resume' && !run?.refreshStep && (run?.health === 'INTERRUPTED' ||
+      run?.code === 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');
+    if (interrupted && !confirm('Confirm the previous execution has ended and check provider usage. Resuming may repeat an interrupted paid request with no spending cap. Continue?')) return;
     if (action === 'cancel' && !confirm('Cancel this report permanently? Saved results will be kept. A request already in flight can finish and incur charges.')) return;
     revision++;
     acting = true;
@@ -278,13 +292,14 @@ const reports = (() => {
     const labels = {start: 'Starting…', pause: 'Pausing…', resume: 'Resuming…', cancel: 'Cancelling…'};
     el('document-' + action).textContent = labels[action];
     const data = await rpc(server => action === 'start'
-      ? server.mosStartDocumentTest() : server.mosControlDocumentTest(action, run.runId)).catch(() => ({ready: false}));
+      ? server.mosStartDocumentTest() : interrupted ? server.mosControlDocumentTest(action, run.runId, true)
+        : server.mosControlDocumentTest(action, run.runId)).catch(() => ({ready: false}));
     acting = false;
     el('document-start').textContent = 'Start report';
     el('document-cancel').textContent = 'Cancel report';
     accept(data, action === 'start' || action === 'resume');
     if (auto) step();
-    if (action === 'cancel') queue();
+    if (action === 'cancel' || data.code === 'RETRY_HELD_REPORT') queue();
   }
   for (const action of actions) el('document-' + action).onclick = () => control(action);
   el('report-refresh').onclick = () => status(true);
@@ -370,8 +385,17 @@ const reports = (() => {
         for (const candidate of group.candidates) showCandidate(card, candidate, data.canEdit);
         if (group.remaining) append(card, 'p', group.remaining + ' more suggestions will appear as you review these.');
       }
-    } catch {
-      status.textContent = 'Contact review is unavailable. Sign in with an account that has direct access to the contacts sheet.';
+    } catch (error) {
+      const message = String(error?.message || error);
+      if (message.includes('CONTACT_REVIEW_BATCH_ACTIVE')) {
+        status.textContent = 'Review opens when the report pauses or finishes.';
+      } else if (message.includes('CONTACT_REVIEW_IDENTITY_REQUIRED')) {
+        status.textContent = 'Google could not identify your account. Open MOS with your authorized Google account.';
+      } else if (message.includes('CONTACT_REVIEW_ACCESS_REQUIRED')) {
+        status.textContent = 'This account needs direct access to the contacts sheet.';
+      } else {
+        status.textContent = 'Could not load contact review. Refresh contacts or check the execution log.';
+      }
     } finally {
       restore();
       contactBusy = false;
@@ -407,12 +431,12 @@ const reports = (() => {
     el('daily-off').hidden = !enabled;
     el('pickup-queue').textContent = queuedCount + (queuedCount === 1 ? ' report waiting' : ' reports waiting');
     el('daily-status').textContent = state.message || '';
-    el('pickup-last-result').textContent = state.lastResult || '';
+    el('pickup-last-result').textContent = state.lastResult ? 'Previous queue result · ' + state.lastResult : '';
     el('retry-held').hidden = el('held').hidden = el('attention-help').hidden = !attention;
     if (attention) {
       el('held').textContent = attention.count + ' held';
       const restore = ['DOCUMENT_CONTENT_CHANGED', 'QUEUED_PDF_MOVED_OR_CHANGED'].includes(attention.code);
-      el('attention-help').textContent = (restore ? 'Restore the original PDF before retrying.' :
+      el('attention-help').textContent = (restore ? 'Restore the original report before retrying.' :
         'Review the failed execution and usage before retrying.') + ' Oldest report · ' + attention.code +
         (enabled ? '' : '. Enable daily pickup to retry.');
     }
@@ -428,11 +452,11 @@ const reports = (() => {
   let uploading = false;
 
   function selectReport(file) {
-    const valid = file && /\.pdf$/i.test(file.name) && file.size > 0 && file.size <= reportLimit;
+    const valid = file && /\.(pdf|csv|docx)$/i.test(file.name) && file.size > 0 && file.size <= reportLimit;
     addReport.disabled = uploading || !valid;
     el('report-selected').textContent = valid
       ? file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(2) + ' MB' : '';
-    uploadMessage.textContent = file && !valid ? 'Choose one PDF up to 10 MB.' : '';
+    uploadMessage.textContent = file && !valid ? 'Choose one PDF, CSV, or DOCX report up to 10 MB.' : '';
     if (!valid) reportPicker.value = '';
   }
   reportPicker.onchange = () => selectReport(reportPicker.files[0]);
@@ -449,7 +473,7 @@ const reports = (() => {
     if (uploading) return;
     if (event.dataTransfer.files.length !== 1) {
       selectReport();
-      uploadMessage.textContent = 'Drop one PDF at a time.';
+      uploadMessage.textContent = 'Drop one report at a time.';
       return;
     }
     reportPicker.files = event.dataTransfer.files;
@@ -465,13 +489,16 @@ const reports = (() => {
     uploading = true;
     const file = reportPicker.files[0];
     const restore = loading(addReport, 'Adding…');
-    uploadMessage.textContent = 'Uploading PDF…';
+    uploadMessage.textContent = 'Uploading report…';
     const messages = {
       REPORT_UPLOAD_ACCESS_REQUIRED: 'Sign in with an account that can add files to the report Input folder.',
-      REPORT_UPLOAD_TOO_LARGE: 'This PDF exceeds 10 MB.',
-      SELECT_ONE_PDF: 'Choose one PDF.',
+      REPORT_UPLOAD_TOO_LARGE: 'This report exceeds 10 MB.',
+      SELECT_ONE_REPORT: 'Choose one PDF, CSV, or DOCX report.',
+      INVALID_REPORT_UPLOAD: 'The report could not be read. Select the file and try again.',
       INVALID_PDF: 'This file does not have a valid PDF header.',
-      DUPLICATE_REPORT_HISTORY_MISSING: 'This PDF matches a previous upload whose saved import could not be verified. Review its history before retrying.',
+      INVALID_DOCX: 'This file does not have a valid DOCX header.',
+      INVALID_CAMPAIGN_CSV: 'Use a CSV campaign report with a header row and at least one identifiable contact.',
+      DUPLICATE_REPORT_HISTORY_MISSING: 'This report matches a previous upload whose saved import could not be verified. Review its history before retrying.',
       LOCK_BUSY_RETRYABLE: 'The queue is busy. Try again in a moment.'
     };
     let result;
@@ -501,15 +528,15 @@ const reports = (() => {
     if (result.ok && reportPicker.files[0] === file) reportPicker.value = '';
     selectReport(reportPicker.files[0]);
     if (result?.ok) {
-      uploadMessage.textContent = result.duplicate ? 'This PDF was already added or processed.' :
-        (pickup.enabled ? 'PDF added to the queue.' : 'PDF added to the queue. Daily pickup is off.');
+      uploadMessage.textContent = result.duplicate ? 'This report was already added or processed.' :
+        (pickup.enabled ? 'Report added to the queue.' : 'Report added to the queue. Daily pickup is off.');
     } else uploadMessage.textContent = result.message;
   });
 
   const queueButtons = ['daily-on', 'daily-off', 'retry-held', 'queue-refresh'];
   async function queue(action = 'queue-refresh') {
     if (queueBusy || uploading || document.hidden) return;
-    if (action === 'daily-on' && !confirm('Enable automatic processing for PDFs in MOS DEV Input using the shared extraction spreadsheet and contacts database? Extraction and research use paid API calls with no spending cap.')) return;
+    if (action === 'daily-on' && !confirm('Enable automatic processing for reports in MOS DEV Input using the shared extraction spreadsheet and contacts database? PDF and DOCX extraction and contact research can use paid API calls with no spending cap.')) return;
     if (action === 'retry-held' && !confirm('Retry the oldest held report from its saved checkpoint? Paid requests may resume with no spending cap.')) return;
     queueBusy = true;
     queueButtons.forEach(id => el(id).disabled = true);

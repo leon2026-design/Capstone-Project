@@ -12,8 +12,8 @@
  */
 
 const DJ_ENRICHMENT_LIVE_LEASE = "MA06_ENRICHMENT_LEASE";
-// Longer than the 6-minute Apps Script limit, so an expired lease's execution has ended.
-const DJ_ENRICHMENT_LIVE_LEASE_MS = 7 * 60 * 1000;
+// The deployed time-driven worker can run for 30 minutes. Keep ownership through teardown.
+const DJ_ENRICHMENT_LIVE_LEASE_MS = 32 * 60 * 1000;
 const DJ_ENRICHMENT_LIVE_DEFAULT_PLATFORMS = "INSTAGRAM,TIKTOK,FACEBOOK,X,YOUTUBE,MIXCLOUD,SOUNDCLOUD,WEBSITE,RADIO_DIRECTORY,BUSINESS_EMAIL";
 const DJ_ENRICHMENT_RUN_LOG_SHEET = "DJ_Enrichment_Run_Log";
 const DJ_ENRICHMENT_RUN_LOG_HEADERS = [

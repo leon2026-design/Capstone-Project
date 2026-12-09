@@ -11,6 +11,7 @@ export type ReleaseEntry = {
   submittedAt?: string;
   outcome?: ReleaseOutcome;
   confirmation?: string;
+  audioHash?: string;
 };
 
 export function createReleaseHistory(path: string) {
@@ -45,6 +46,16 @@ export function createReleaseHistory(path: string) {
   return {
     async list() { await pending; return (await read()).slice(-100).reverse(); },
     open(entry: ReleaseEntry) { return update(entries => entries.push(entry)); },
+    beginSubmit(id: string, audioHash: string) {
+      return update(entries => {
+        if (entries.some(entry => entry.audioHash === audioHash && entry.submittedAt && entry.outcome !== "REJECTED")) {
+          throw Error("LIVE_SUBMISSION_ALREADY_ATTEMPTED");
+        }
+        const entry = find(entries, id);
+        entry.audioHash = audioHash;
+        entry.submittedAt = new Date().toISOString();
+      });
+    },
     discard(id: string) {
       return update(entries => {
         const index = entries.findIndex(item => item.id === id && !item.submittedAt && !item.outcome);

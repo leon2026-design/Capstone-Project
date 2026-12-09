@@ -1,0 +1,577 @@
+<section id="reports" hidden>
+  <header class="row">
+    <h1 tabindex="-1">Reports</h1>
+    <button id="report-refresh">Refresh status</button>
+  </header>
+  <div class="panel">
+    <div class="row">
+      <h2 id="report-title">Marketing analysis</h2>
+      <span class="tag" id="report-state">Checking…</span>
+    </div>
+    <p id="report-error" class="error" role="alert"></p>
+    <div id="document-status" role="status" hidden>
+      <div class="row"><span id="progress-label"></span><strong id="progress-count"></strong></div>
+      <progress id="document-progress" aria-labelledby="progress-label"></progress>
+      <dl id="metrics"></dl>
+      <p id="run-note"></p>
+      <p id="run-updated"></p>
+    </div>
+    <p id="manual-input" hidden>Place one PDF in the input folder. Start imports and archives it, then researches eligible contacts. Candidates require human review.</p>
+    <p id="paid" class="notice" hidden>Extraction and research are paid with <strong>no dollar cap</strong>.
+      Keep this tab open for manual runs. Research processes up to five contacts per batch.
+      <span id="batch-review" hidden>Review each batch before continuing.</span></p>
+    <div class="actions" id="run-actions" hidden>
+      <button id="document-start" class="primary" hidden>Start report</button>
+      <button id="document-pause" hidden>Pause</button>
+      <button id="document-resume" class="primary" hidden>Resume</button>
+      <button id="document-cancel" class="danger" hidden>Cancel report</button>
+      <button id="review-contacts" class="primary" hidden>Review contacts</button>
+    </div>
+  </div>
+  <p id="contact-review-wait" hidden>Contact review opens when this report pauses or finishes.</p>
+  <details class="panel" id="contact-review">
+    <summary>Contact review</summary>
+    <div class="row">
+      <p id="contact-status" role="status"></p>
+      <button id="contact-refresh">Refresh contacts</button>
+    </div>
+    <div id="contact-cards" class="contact-cards"></div>
+  </details>
+  <div class="panel">
+    <div class="row">
+      <div class="actions"><h2>Daily pickup</h2><span class="tag" id="schedule">Checking…</span></div>
+      <button id="queue-refresh">Refresh queue</button>
+    </div>
+    <p id="pickup-error" class="error" role="alert"></p>
+    <div class="row">
+      <div class="actions" role="status"><strong id="pickup-queue"></strong><span id="held" class="tag warning" hidden></span></div>
+      <div class="actions">
+        <button id="retry-held" hidden>Retry oldest held report</button>
+        <button id="daily-on" hidden>Enable daily pickup</button>
+        <button id="daily-off" hidden>Turn off automation</button>
+      </div>
+    </div>
+    <p id="attention-help" hidden></p>
+    <p id="daily-status"></p>
+    <form id="report-upload">
+      <div id="report-drop" class="report-drop">
+        <p>Drop one PDF here, up to 10 MB.</p>
+        <label for="report-file">Choose PDF</label>
+        <input id="report-file" name="report" type="file" accept=".pdf,application/pdf" aria-describedby="report-upload-message">
+        <p id="report-selected"></p>
+        <button id="add-report" class="primary" type="submit" disabled>Add to queue</button>
+      </div>
+      <p id="report-upload-message" role="status"></p>
+    </form>
+    <details class="help">
+      <summary>Schedule and latest result</summary>
+      <p>MOS checks the input folder at the time set in Settings and processes queued PDFs one at a time in the background. While processing, MOS checks for new PDFs about every five minutes. After the queue finishes, new uploads wait for the next daily pickup. Paid extraction and research have no dollar cap.</p>
+      <p id="pickup-last-result"></p>
+    </details>
+  </div>
+  <div class="folds" id="report-details" hidden>
+    <details id="usage" hidden>
+      <summary>Usage and processing</summary>
+      <dl id="document-usage"></dl>
+      <p id="billing"></p>
+    </details>
+    <details id="sheets" hidden>
+      <summary>Spreadsheet links</summary>
+      <div class="actions">
+        <a id="contacts" class="button" target="_blank" rel="noopener">Contacts</a>
+        <a id="extraction" class="button" target="_blank" rel="noopener">Extraction</a>
+      </div>
+    </details>
+    <details id="storage" hidden>
+      <summary id="storage-label">Storage and performance</summary>
+      <p id="pickup-storage"></p>
+    </details>
+  </div>
+</section>
+<script>
+const reports = (() => {
+  let run = null, ready = false, review = false, pickup = null;
+  let checking = false, queueBusy = false, acting = false, advancing = false, auto = false;
+  let revision = 0, lastRead = 0, lastPickup = 0;
+  const terminal = () => ['CANCELLED', 'COMPLETE'].includes(run?.state);
+  const blocksFixtures = () => Boolean(run && (!terminal() || run.busy));
+  const actions = ['start', 'pause', 'resume', 'cancel'];
+  const notes = {
+    PAUSE_REQUESTED_WAITING_FOR_BATCH: 'Pausing after this batch.',
+    RECOVERING: 'Waiting for the worker to resume from saved progress.',
+    DELAYED: 'The next batch is overdue. The folder scanner will check the timer.',
+    INTERRUPTED: 'Check the last execution and provider usage before resuming. Saved sections will be kept.',
+    PAUSED_BY_USER: 'Paused. Resume when ready.',
+    BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING: 'Review this batch before continuing.',
+    RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED: 'Review the suggested matches before using them.',
+    INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME: 'A batch was interrupted. Check usage before resuming.',
+    REPORT_REFRESH_INTERRUPTED: 'Spreadsheet refresh was interrupted. Resume to finish updating the sheets.',
+    NO_PROGRESS_REVIEW_REQUIRED: 'Check research progress and usage before resuming.',
+    SHEET_CAPACITY_FAILED: 'Check workbook capacity and permissions, then resume.',
+    DUPLICATE_REPORT_SKIPPED: 'Duplicate report skipped.',
+    REMOVED_BEFORE_EXTRACTION: 'Report removed before extraction.',
+    DOCUMENT_CONTENT_CHANGED: 'Restore the original report before resuming. Upload revisions as a new PDF.',
+    QUEUED_PDF_MOVED_OR_CHANGED: 'Restore the report to its expected folder, then resume.',
+    EXTRACTION_SECTION_FAILED: 'Check the failed section in Apps Script executions before retrying.'
+  };
+
+  function overview() {
+    const held = pickup?.attention?.count;
+    const alerts = [];
+    if (el('pickup-error').textContent) alerts.push('Queue unavailable');
+    if (el('report-error').textContent) alerts.push('Check report status');
+    if (held) alerts.push(held === 1 ? '1 report needs attention' : held + ' reports need attention');
+    if (ready && run?.health) alerts.push(notes[run.health]);
+    if (ready && run?.state === 'PAUSED') alerts.push('Report paused');
+    if (ready && run?.state === 'RUNNING' && !run.scheduled && !auto && !run.busy && !acting) alerts.push('Manual report needs review');
+    if (pickup?.storage?.needsAttention) alerts.push('Check spreadsheet storage');
+    el('overview-alert').textContent = alerts.join(' · ');
+    el('alert').hidden = !alerts.length;
+    el('nav-count').hidden = !pickup;
+    el('nav-count').textContent = pickup ? pickup.queuedCount + ' waiting' : '';
+    const summary = [];
+    if (ready && run?.state === 'RUNNING' && !run.health) summary.push(run.phase === 'EXTRACTION' ? 'Extracting' : 'Researching');
+    if (pickup) summary.push(pickup.queuedCount + ' waiting', pickup.enabled ? 'Daily pickup at the time set in Settings' : 'Daily pickup off');
+    el('queue-summary').textContent = summary.join(' · ') || (el('pickup-error').textContent ? 'Refresh the queue in Reports.' : 'Checking the queue…');
+    el('report-details').hidden = ['usage', 'sheets', 'storage'].every(id => el(id).hidden);
+  }
+
+  function controls() {
+    const active = ready && run && !terminal();
+    const pausing = run?.code === 'PAUSE_REQUESTED_WAITING_FOR_BATCH';
+    const canResume = active && !run.busy && !advancing && !pausing &&
+      (run.health === 'INTERRUPTED' || run.state === 'PAUSED' || (!run.scheduled && !auto));
+    const available = {
+      start: ready && !run,
+      pause: active && run.state === 'RUNNING' && !pausing && run.health !== 'INTERRUPTED',
+      resume: canResume,
+      cancel: active
+    };
+    el('document-pause').textContent = run?.phase === 'EXTRACTION' ? 'Pause extraction' : 'Pause research';
+    el('document-resume').textContent = review ? 'Continue next batch' : 'Resume';
+    actions.forEach(action => {
+      const button = el('document-' + action);
+      button.hidden = !available[action];
+      button.disabled = acting || button.hidden;
+    });
+    const reviewLocked = run?.state === 'RUNNING' || run?.busy;
+    el('contact-review').hidden = Boolean(reviewLocked);
+    el('contact-review-wait').hidden = !reviewLocked;
+    if (reviewLocked) el('contact-review').open = false;
+    const reviewContacts = ready && !reviewLocked && (run?.candidates > 0 || run?.code === 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED');
+    el('review-contacts').hidden = !reviewContacts;
+    el('run-actions').hidden = !reviewContacts && !actions.some(action => available[action]);
+    el('manual-input').hidden = !available.start;
+    el('paid').hidden = !available.start && !(active && (!run.scheduled || canResume));
+    el('batch-review').hidden = !review || run?.code === 'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING';
+    el('report-refresh').disabled = acting || checking || advancing || auto;
+  }
+
+  function metrics(id, values) {
+    const list = el(id);
+    list.replaceChildren();
+    for (const [label, value] of Object.entries(values)) {
+      if (value == null) continue;
+      const group = append(list, 'div', '');
+      append(group, 'dt', label);
+      append(group, 'dd', value);
+    }
+  }
+
+  function renderRun() {
+    el('document-status').hidden = !run;
+    el('usage').hidden = !run;
+    el('sheets').hidden = !run?.contactsUrl && !run?.extractionUrl;
+    el('report-title').textContent = !run ? 'Marketing analysis' : run.scheduled ? 'Scheduled report' : 'Manual report';
+    const state = !run ? 'Ready' : run.state === 'CANCELLED' && run.busy ? 'Cancelling' : (run.health || run.state).toLowerCase();
+    el('report-state').textContent = state[0].toUpperCase() + state.slice(1);
+    el('report-state').className = 'tag ' + (state === 'complete' ? 'good' : state === 'paused' || run?.health ? 'warning' : '');
+    if (!run) return;
+    const updated = Date.parse(run.progressAt || run.updatedAt);
+    el('run-updated').textContent = Number.isFinite(updated)
+      ? (run.progressAt ? 'Last progress ' : 'Last update ') + new Date(updated).toLocaleString() : '';
+    const extracting = run.phase === 'EXTRACTION';
+    const total = extracting ? run.sectionsTotal : run.eligibleContacts;
+    const done = extracting ? run.sectionsDone : run.contactsResearched;
+    el('progress-label').textContent = run.refreshStep ? (run.refreshStep === 'FOLLOW_UP' ? 'Updating follow-ups' : 'Updating actionable contacts') : extracting ? 'Extraction · sections' : 'Research · eligible contacts';
+    el('progress-label').hidden = terminal() && !total;
+    el('progress-count').textContent = total ? done + ' / ' + total + ' · ' + Math.round(done / total * 100) + '%' : '';
+    el('document-progress').hidden = !total;
+    el('document-progress').max = total || 1;
+    el('document-progress').value = done || 0;
+    metrics('metrics', {
+      'Contacts imported': run.contactsImported, 'Researched': run.contactsResearched,
+      'Policy / identity exclusions': run.excludedContacts, 'Awaiting review': run.candidates
+    });
+    el('run-note').textContent = run.state === 'CANCELLED'
+      ? (run.busy ? 'Cancelling. An in-flight request may finish and incur charges.' : 'Cancelled. Saved results are kept.')
+      : notes[run.health] || notes[run.code] || run.code || '';
+    const u = run.usage;
+    metrics('document-usage', {
+      'Requests': u.requests, 'Est. cost (USD)': u.estimatedUsd ?? 'Unavailable',
+      'Web searches': u.webSearchCalls, 'Unknown usage': u.unknownUsageRequests,
+      'Input tokens': u.inputTokens, 'Output tokens': u.outputTokens, 'Reasoning tokens': u.reasoningTokens,
+      'Platform jobs': run.platformJobs, 'Imported': run.imported ? 'Yes' : 'No', 'Archived': run.archived ? 'Yes' : 'No'
+    });
+    el('billing').textContent = u.estimatedUsd == null
+      ? 'Rates or usage incomplete. Check provider billing for actual charges.' : 'Estimated cost only. Check provider billing for actual charges.';
+    sheetLink(el('contacts'), run.contactsUrl);
+    sheetLink(el('extraction'), run.extractionUrl);
+  }
+
+  // Only explicit Start/Resume enables the manual loop. Never advance a scheduled run here.
+  function accept(data, startLoop = false) {
+    lastRead = Date.now();
+    ready = data.ready;
+    if (!ready) {
+      auto = false;
+      el('report-state').className = 'tag warning';
+      el('report-state').textContent = 'Unavailable';
+      el('document-status').hidden = true;
+      el('usage').hidden = el('sheets').hidden = true;
+      el('report-error').textContent = data.code === 'RETRY_HELD_REPORT' ? 'This report is held. Use Retry oldest held report under Daily pickup.' : (data.code || 'Connection interrupted') +
+        '. A batch may still be running. Refresh status before taking another action.';
+    } else {
+      el('report-error').textContent = '';
+      run = data.run;
+      review = Boolean(run?.reviewEachBatch || data.settings?.reviewEachBatch);
+      auto = (auto || startLoop) && run?.state === 'RUNNING' && !run.scheduled && !run.busy &&
+        run.code !== 'PAUSE_REQUESTED_WAITING_FOR_BATCH';
+      renderRun();
+    }
+    controls();
+    overview();
+
+  }
+
+  async function status(force = false) {
+    if (document.hidden || checking || acting || advancing || auto) return;
+    const interval = run?.busy || run?.state === 'RUNNING' ? 15000 : 120000;
+    if (!force && Date.now() - lastRead < interval) return;
+    const version = revision;
+    checking = true;
+    const restore = loading(el('report-refresh'), 'Refreshing…');
+    const data = await rpc(server => server.mosGetDocumentStatus()).catch(() => ({ready: false}));
+    checking = false;
+    restore();
+    if (version === revision) accept(data);
+    else el('report-refresh').disabled = acting || advancing || auto;
+  }
+
+  async function step() {
+    if (!auto || advancing || acting) return;
+    advancing = true;
+    const version = revision;
+    const data = await rpc(server => server.mosAdvanceDocumentTest(run.runId)).catch(() => ({ready: false}));
+    advancing = false;
+    // A newer pause/cancel must win even if the paid batch responds last.
+    if (version !== revision) {
+      if (!acting) status(true);
+      return;
+    }
+    accept(data);
+    if (auto) setTimeout(() => {
+      if (revision === version) step();
+    }, 3000);
+    else queue();
+  }
+
+  async function control(action) {
+    if (acting || el('document-' + action).disabled) return;
+    if (action === 'start' && !confirm('Run paid extraction and research for one PDF in the input folder with NO dollar spending cap? Keep this tab open.' +
+      (review ? ' Research pauses for review after each batch of up to five contacts.' : ''))) return;
+    const interrupted = action === 'resume' && !run?.refreshStep && (run?.health === 'INTERRUPTED' ||
+      run?.code === 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');
+    if (interrupted && !confirm('Confirm the previous execution has ended and check provider usage. Resuming may repeat an interrupted paid request with no spending cap. Continue?')) return;
+    if (action === 'cancel' && !confirm('Cancel this report permanently? Saved results will be kept. A request already in flight can finish and incur charges.')) return;
+    revision++;
+    acting = true;
+    auto = false;
+    controls();
+    const labels = {start: 'Starting…', pause: 'Pausing…', resume: 'Resuming…', cancel: 'Cancelling…'};
+    el('document-' + action).textContent = labels[action];
+    const data = await rpc(server => action === 'start'
+      ? server.mosStartDocumentTest() : interrupted ? server.mosControlDocumentTest(action, run.runId, true)
+        : server.mosControlDocumentTest(action, run.runId)).catch(() => ({ready: false}));
+    acting = false;
+    el('document-start').textContent = 'Start report';
+    el('document-cancel').textContent = 'Cancel report';
+    accept(data, action === 'start' || action === 'resume');
+    if (auto) step();
+    if (action === 'cancel' || data.code === 'RETRY_HELD_REPORT') queue();
+  }
+  for (const action of actions) el('document-' + action).onclick = () => control(action);
+  el('report-refresh').onclick = () => status(true);
+
+  function contactLink(parent, url, label) {
+    try {
+      const target = new URL(url);
+      if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password) return;
+      const link = append(parent, 'a', label);
+      link.href = target.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+    } catch {}
+  }
+
+  let contactBusy = false;
+  function showCandidate(card, candidate, canEdit) {
+    const detail = append(card, 'details', '');
+    const title = [candidate.platform, candidate.value, candidate.status === 'CONFLICTING' ? 'Conflicting' : 'Awaiting review'];
+    append(detail, 'summary', title.filter(Boolean).join(' · '));
+    const links = append(detail, 'div', '', 'actions');
+    contactLink(links, candidate.url, 'Candidate link');
+    contactLink(links, candidate.source, 'Source');
+    for (const evidence of candidate.evidence) {
+      const item = append(detail, 'p', [evidence.type, evidence.value, evidence.status].filter(Boolean).join(' · '));
+      if (evidence.url) {
+        item.append(' ');
+        contactLink(item, evidence.url, 'Source');
+      }
+    }
+    if (!canEdit) return;
+    const label = append(detail, 'label', 'Decision note');
+    const note = append(label, 'textarea', '', 'contact-review-note');
+    note.required = true;
+    note.maxLength = 500;
+    const buttons = append(detail, 'div', '', 'actions');
+    const actions = [['Reject', 'REJECT'], ['Needs research', 'NEEDS_RESEARCH']];
+    if (candidate.status !== 'CONFLICTING') actions.unshift(['Approve', 'APPROVE']);
+    for (const [text, decision] of actions) {
+      append(buttons, 'button', text).onclick = async () => {
+        if (contactBusy || !note.reportValidity()) return;
+        if (!note.value.trim()) {
+          note.focus();
+          el('contact-status').textContent = 'Enter a decision note first.';
+          return;
+        }
+        contactBusy = true;
+        const restore = loading(el('contact-refresh'), 'Saving…');
+        try {
+          await rpc(server => server.mosReviewContactCandidate(candidate.id, decision, note.value));
+        } catch {
+          el('contact-status').textContent = 'Decision could not be confirmed. Refresh the queue before retrying.';
+          return;
+        } finally {
+          restore();
+          contactBusy = false;
+        }
+        await loadContacts();
+        status(true);
+      };
+    }
+  }
+
+  async function loadContacts() {
+    if (contactBusy || !el('contact-review').open) return;
+    contactBusy = true;
+    const restore = loading(el('contact-refresh'), 'Loading…');
+    const cards = el('contact-cards');
+    cards.replaceChildren();
+    const status = el('contact-status');
+    status.textContent = 'Checking contacts sheet access…';
+    try {
+      const data = await rpc(server => server.mosGetContactReviewQueue());
+      status.textContent = !data.total ? 'No contacts awaiting review.' :
+        'Showing ' + data.cards.length + ' of ' + data.total + ' contacts awaiting review.' +
+        (data.canEdit ? '' : ' Editing requires access to edit the contacts sheet.');
+      for (const group of data.cards) {
+        const card = append(cards, 'article', '', 'panel');
+        append(card, 'h3', group.name);
+        if (group.aliases?.length) append(card, 'p', 'Also known as ' + group.aliases.join(', '));
+        if (group.campaign) append(card, 'p', 'Report campaign · ' + group.campaign);
+        append(card, 'h4', 'Sources to review');
+        for (const candidate of group.candidates) showCandidate(card, candidate, data.canEdit);
+        if (group.remaining) append(card, 'p', group.remaining + ' more suggestions will appear as you review these.');
+      }
+    } catch (error) {
+      const message = String(error?.message || error);
+      if (message.includes('CONTACT_REVIEW_BATCH_ACTIVE')) {
+        status.textContent = 'Review opens when the report pauses or finishes.';
+      } else if (message.includes('CONTACT_REVIEW_IDENTITY_REQUIRED')) {
+        status.textContent = 'Google could not identify your account. Open MOS with your authorized Google account.';
+      } else if (message.includes('CONTACT_REVIEW_ACCESS_REQUIRED')) {
+        status.textContent = 'This account needs direct access to the contacts sheet.';
+      } else {
+        status.textContent = 'Could not load contact review. Refresh contacts or check the execution log.';
+      }
+    } finally {
+      restore();
+      contactBusy = false;
+    }
+  }
+  el('contact-review').addEventListener('toggle', loadContacts);
+  el('contact-refresh').onclick = loadContacts;
+  el('review-contacts').onclick = () => {
+    el('contact-review').open = true;
+    el('contact-review').querySelector('summary').focus();
+  };
+
+  function renderStorage(storage) {
+    el('storage').hidden = !storage;
+    if (!storage) return;
+    const info = [];
+    el('storage-label').textContent = storage.needsAttention ? 'Storage needs attention' : 'Storage and performance';
+    if (storage.needsAttention) info.push('Ask the MOS owner to check storage errors in Apps Script executions before changing archive settings.');
+    if (Number.isFinite(storage.contactsCells) && Number.isFinite(storage.extractionCells)) info.push('Allocated cells · Contacts ' + storage.contactsCells.toLocaleString() +
+      ' · Extraction ' + storage.extractionCells.toLocaleString());
+    if (storage.extractionMs != null) info.push('Last extraction batch ' + (storage.extractionMs / 1000).toFixed(1) + 's');
+    if (storage.researchMs != null) info.push('Last research batch ' + (storage.researchMs / 1000).toFixed(1) + 's');
+    const archive = storage.archive;
+    if (archive) info.push(archive.count + (archive.pending ? ' awaiting archive recovery' :
+      archive.mode === 'archive' ? ' archived' : ' eligible for archive'));
+    el('pickup-storage').textContent = info.join(' · ');
+  }
+
+  function renderQueue(state) {
+    const {enabled, attention, queuedCount} = state;
+    el('schedule').textContent = enabled ? 'On · ' + (state.schedule || '') : 'Off';
+    el('daily-on').hidden = enabled;
+    el('daily-off').hidden = !enabled;
+    el('pickup-queue').textContent = queuedCount + (queuedCount === 1 ? ' report waiting' : ' reports waiting');
+    el('daily-status').textContent = state.message || '';
+    el('pickup-last-result').textContent = state.lastResult ? 'Previous queue result · ' + state.lastResult : '';
+    el('retry-held').hidden = el('held').hidden = el('attention-help').hidden = !attention;
+    if (attention) {
+      el('held').textContent = attention.count + ' held';
+      const restore = ['DOCUMENT_CONTENT_CHANGED', 'QUEUED_PDF_MOVED_OR_CHANGED'].includes(attention.code);
+      el('attention-help').textContent = (restore ? 'Restore the original PDF before retrying.' :
+        'Review the failed execution and usage before retrying.') + ' Oldest report · ' + attention.code +
+        (enabled ? '' : '. Enable daily pickup to retry.');
+    }
+    renderStorage(state.storage);
+  }
+
+  const reportForm = el('report-upload');
+  const reportPicker = el('report-file');
+  const reportDrop = el('report-drop');
+  const addReport = el('add-report');
+  const uploadMessage = el('report-upload-message');
+  const reportLimit = 10 * 1024 * 1024;
+  let uploading = false;
+
+  function selectReport(file) {
+    const valid = file && /\.pdf$/i.test(file.name) && file.size > 0 && file.size <= reportLimit;
+    addReport.disabled = uploading || !valid;
+    el('report-selected').textContent = valid
+      ? file.name + ' · ' + (file.size / (1024 * 1024)).toFixed(2) + ' MB' : '';
+    uploadMessage.textContent = file && !valid ? 'Choose one PDF up to 10 MB.' : '';
+    if (!valid) reportPicker.value = '';
+  }
+  reportPicker.onchange = () => selectReport(reportPicker.files[0]);
+  reportDrop.addEventListener('dragover', event => {
+    event.preventDefault();
+    if (!uploading) reportDrop.classList.add('dragging');
+  });
+  reportDrop.addEventListener('dragleave', event => {
+    if (!reportDrop.contains(event.relatedTarget)) reportDrop.classList.remove('dragging');
+  });
+  reportDrop.addEventListener('drop', event => {
+    event.preventDefault();
+    reportDrop.classList.remove('dragging');
+    if (uploading) return;
+    if (event.dataTransfer.files.length !== 1) {
+      selectReport();
+      uploadMessage.textContent = 'Drop one PDF at a time.';
+      return;
+    }
+    reportPicker.files = event.dataTransfer.files;
+    selectReport(reportPicker.files[0]);
+  });
+  reportForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (uploading || addReport.disabled) return;
+    if (queueBusy) {
+      uploadMessage.textContent = 'The queue is updating. Try again in a moment.';
+      return;
+    }
+    uploading = true;
+    const file = reportPicker.files[0];
+    const restore = loading(addReport, 'Adding…');
+    uploadMessage.textContent = 'Uploading PDF…';
+    const messages = {
+      REPORT_UPLOAD_ACCESS_REQUIRED: 'Sign in with an account that can add files to the report Input folder.',
+      REPORT_UPLOAD_TOO_LARGE: 'This PDF exceeds 10 MB.',
+      SELECT_ONE_PDF: 'Choose one PDF.',
+      INVALID_PDF: 'This file does not have a valid PDF header.',
+      DUPLICATE_REPORT_HISTORY_MISSING: 'This PDF matches a previous upload whose saved import could not be verified. Review its history before retrying.',
+      LOCK_BUSY_RETRYABLE: 'The queue is busy. Try again in a moment.'
+    };
+    let result;
+    try {
+      const data = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+        reader.onerror = () => reject(Error('READ_FAILED'));
+        reader.readAsDataURL(file);
+      });
+      result = await rpc(server => server.mosUploadPickupReport({name: file.name, base64: data}));
+      if (!result.ok) throw Error(messages[result.code] ||
+        'Upload stopped at ' + result.stage.toLowerCase().replaceAll('_', ' ') + ' (' + result.code + ').');
+      pickup = result.pickup;
+      lastPickup = Date.now();
+      el('pickup-error').textContent = '';
+      renderQueue(pickup);
+      overview();
+    } catch (error) {
+      // Server codes are mapped above; transport failures may contain raw server details.
+      result = {ok: false, message: result?.ok === false ? error.message :
+        'Could not confirm the upload. Try again to check whether it was queued.'};
+    } finally {
+      uploading = false;
+      restore();
+    }
+    if (result.ok && reportPicker.files[0] === file) reportPicker.value = '';
+    selectReport(reportPicker.files[0]);
+    if (result?.ok) {
+      uploadMessage.textContent = result.duplicate ? 'This PDF was already added or processed.' :
+        (pickup.enabled ? 'PDF added to the queue.' : 'PDF added to the queue. Daily pickup is off.');
+    } else uploadMessage.textContent = result.message;
+  });
+
+  const queueButtons = ['daily-on', 'daily-off', 'retry-held', 'queue-refresh'];
+  async function queue(action = 'queue-refresh') {
+    if (queueBusy || uploading || document.hidden) return;
+    if (action === 'daily-on' && !confirm('Enable automatic processing for PDFs in the input folder using the shared extraction spreadsheet and contacts database? Extraction and research use paid API calls with no spending cap.')) return;
+    if (action === 'retry-held' && !confirm('Retry the oldest held report from its saved checkpoint? Paid requests may resume with no spending cap.')) return;
+    queueBusy = true;
+    queueButtons.forEach(id => el(id).disabled = true);
+    const restore = loading(el(action), action === 'queue-refresh' ? 'Refreshing…' : 'Saving…');
+    try {
+      pickup = await rpc(server => {
+        if (action === 'queue-refresh') server.mosGetPickupStatus();
+        else if (action === 'retry-held') server.mosRetryPickupReport(pickup.attention.token);
+        else server.mosSetDailyPickup(action === 'daily-on');
+      });
+      el('pickup-error').textContent = '';
+      renderQueue(pickup);
+    } catch (error) {
+      pickup = null;
+      el('pickup-error').textContent = (error.message || 'Schedule unavailable.') + ' Refresh the queue to check.';
+      el('schedule').textContent = 'Unavailable';
+      el('pickup-queue').textContent = '';
+      el('daily-status').textContent = '';
+      el('pickup-last-result').textContent = '';
+      el('daily-on').hidden = el('daily-off').hidden = el('retry-held').hidden = true;
+      el('held').hidden = el('attention-help').hidden = el('storage').hidden = true;
+    } finally {
+      lastPickup = Date.now();
+      queueBusy = false;
+      restore();
+      queueButtons.forEach(id => el(id).disabled = !pickup && id !== 'queue-refresh');
+      el('retry-held').disabled = !pickup?.enabled || !pickup.attention?.token;
+      overview();
+    }
+    if (action !== 'queue-refresh') status(true);
+  }
+  queueButtons.forEach(id => el(id).onclick = () => queue(id));
+
+  function refresh() {
+    if (document.hidden) return;
+    if (visible('overview') || visible('reports') || blocksFixtures()) status();
+    if (Date.now() - lastPickup >= (visible('reports') ? 60000 : 120000)) queue();
+  }
+  setInterval(refresh, 15000);
+  return {refresh, blocksFixtures, advancing: () => auto || advancing || acting};
+})();
+</script>

@@ -1,21 +1,59 @@
 # Reviewed audio in the live Mediabase form
 
-## Start audio intake at Windows sign-in
+## Prepare the local helper
 
-From PowerShell in the repository’s `mediabase-agent` directory, run this once:
+Install Node.js 22 or later and put the release files in a folder you can keep.
+Run the setup command from its `mediabase-agent` directory. It installs the
+locked dependencies and Chromium, then opens a temporary, local-only instance
+to verify the intake page. Preparation needs internet access for downloads.
+
+Windows PowerShell:
 
 ```powershell
-npm ci
-npx playwright install chromium
+.\scripts\install-audio-intake-startup.ps1 -PrepareOnly
+```
+
+macOS Terminal:
+
+```sh
+sh scripts/install-audio-intake-startup.sh --prepare-only
+```
+
+Preparation leaves no service running and registers no login item. Run it in
+the release folder with its own dependencies. After setup, `npm run audio:check`
+repeats the offline check on a temporary port.
+
+## Enable audio intake at sign-in
+
+Once the release is approved, run the same installer without the preparation-only
+option. It starts Audio Intake and configures it to launch at sign-in for the
+current user. Use **Mediabase** from the MOS sidebar on the same computer. The
+MOS console already links to `http://127.0.0.1:4318/`.
+
+Windows PowerShell:
+
+```powershell
 .\scripts\install-audio-intake-startup.ps1
 ```
 
-The installer starts audio intake now and creates a per-user Startup shortcut.
-Select **Mediabase** in the MOS sidebar on that computer. The worker
-listens at `http://127.0.0.1:4318/`, and its log is in
-`%LOCALAPPDATA%\MOS\audio-intake.log`. Run the installer again after moving the
-checkout. To disable automatic startup, remove **MOS Audio Intake** from
-`shell:startup`.
+The log is in `%LOCALAPPDATA%\MOS\audio-intake.log`. To disable automatic startup,
+remove **MOS Audio Intake** from `shell:startup` and sign out.
+
+macOS Terminal:
+
+```sh
+sh scripts/install-audio-intake-startup.sh
+```
+
+The log is in `~/Library/Logs/MOS/audio-intake.log`. To remove the login agent,
+close any open Mediabase review window, unload it with
+`launchctl bootout "gui/$(id -u)/org.musicoperationssuite.audio-intake"`, and remove
+`~/Library/LaunchAgents/org.musicoperationssuite.audio-intake.plist`.
+
+Run the installer again after moving the release folder, then sign out and back
+in to use the new path. If the helper was started manually, close it before
+enabling sign-in startup so the installer can check the newly configured helper.
+The local installer needs no MOS credentials and does not depend on the MLC setup.
 
 ## Start manually for a development test
 

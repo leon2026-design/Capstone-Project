@@ -202,6 +202,11 @@ test('folder to reviewed form attaches the selected file, never submits and inva
 
   const form = page.locator('#audio-review');
   await expect(form.locator('[name=artist]')).toHaveValue(tags.artist);
+  await expect(form.locator('[name=generativeAiAudioDeclaration]')).toHaveValue('no');
+  await expect(form.locator('[name=independentLabelDeclaration]')).toHaveValue('yes');
+  await expect(form.locator('[name=christmasHanukkahDeclaration]')).toHaveValue('no');
+  await expect(form.locator('[name=canadianContentDeclaration]')).toHaveValue('no');
+  await expect(form.locator('[name=confirmMetadata]')).not.toBeChecked();
   await form.locator('[name=submitterName]').fill(fields.submitterName);
   await form.locator('[name=email]').fill(fields.email);
   await form.locator('[name=reviewerName]').fill('Fictional Reviewer');
@@ -282,7 +287,9 @@ test('saved submitter defaults prefill a review after reload and can be cleared'
   }
   await expect(form.locator('[name=confirmMetadata]')).not.toBeChecked();
   await expect(form.locator('[name=confirmAudio]')).not.toBeChecked();
-  await expect(form.locator('[name=independentLabelDeclaration]')).toHaveValue('');
+  await expect(form.locator('[name=independentLabelDeclaration]')).toHaveValue('yes');
+  await form.locator('[name=independentLabelDeclaration]').selectOption('no');
+  await expect(form.locator('[name=independentLabelDeclaration]')).toHaveValue('no');
   await form.locator('[name=label]').fill('One Release Label');
   await page.reload();
   await openReview();
@@ -328,12 +335,45 @@ test('only explicit release dates prefill, including when recording date also ex
     await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue(variant.expected);
   }
   await page.locator('#audio-review [name=officialReleaseDate]').fill('2027-04-09');
-  await page.getByText('Apply release date to album tracks').click();
-  await page.getByLabel(variants[0].filename, {exact:true}).check();
+  await page.getByText('Apply release date to selected tracks').click();
+  await page.getByRole('button', {name:'Select all tracks'}).click();
   await page.getByRole('button', {name:'Apply date to checked tracks'}).click();
   await page.getByRole('button', { name: 'Return to audio intake', exact: true }).click();
   await page.getByRole('row').filter({hasText:variants[0].filename}).getByRole('button',{name:'Review & fill form'}).click();
   await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue('2027-04-09');
+  async function stageCurrent() {
+    const form = page.locator('#audio-review');
+    await form.locator('[name=submitterName]').fill(fields.submitterName);
+    await form.locator('[name=email]').fill(fields.email);
+    await form.locator('[name=reviewerName]').fill('Fictional Reviewer');
+    for (const key of ['generativeAiAudioDeclaration', 'independentLabelDeclaration',
+      'christmasHanukkahDeclaration', 'canadianContentDeclaration'] as const) {
+      await form.locator(`[name=${key}]`).selectOption(fields[key]);
+    }
+    await form.locator('[name=confirmMetadata]').check();
+    await form.locator('[name=confirmAudio]').check();
+    await form.getByRole('button', {name:'Stage for submission'}).click();
+    await expect(page.locator('#form-workflow-status')).toHaveText('Recording staged for submission.');
+  }
+  await stageCurrent();
+  await page.getByRole('button', {name:'Back to recording', exact:true}).click();
+  await page.getByRole('button', {name:'Return to audio intake', exact:true}).click();
+  await page.getByRole('row').filter({hasText:variants[1].filename}).getByRole('button',{name:'Review & fill form'}).click();
+  await expect(page.locator('#audio-review [name=officialReleaseDate]')).toHaveValue('2027-04-09');
+  await stageCurrent();
+  const attempts = new Set<string>();
+  await page.route('**/api/live-release', async route => {
+    const request = route.request();
+    expect(request.headers()['x-submit-staged']).toBe('true');
+    attempts.add(request.headers()['x-live-preview-id']);
+    if (attempts.size === 1) await route.abort();
+    else await route.fulfill({json:{status:'LIVE_SUBMISSION_OUTCOME_UNKNOWN'}});
+  });
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', {name:'Submit selected recordings'}).click();
+  await expect(page.getByText('Outcome unclear · check Submission history and email', {exact:false})).toBeVisible();
+  await expect(page.getByText('Awaiting confirmation email', {exact:false})).toBeVisible();
+  expect(attempts.size).toBe(2);
 });
 
 test('versions sharing an ISRC retain separate recording identities', async () => {

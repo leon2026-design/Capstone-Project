@@ -1,6 +1,55 @@
 import {test,expect} from '@playwright/test';
 const {renderConsole} = require('../../scripts/preview-mos-console.cjs');
 
+test('MLC Excel import blocks bad rows, requires a reviewed batch, and recovers from a bad template', async ({page}) => {
+  await page.addInitScript(() => {
+    let calls = 0;
+    const client = (okay?: Function, fail?: Function): any => ({
+      withSuccessHandler: (callback: Function) => client(callback, fail),
+      withFailureHandler: (callback: Function) => client(okay, callback),
+      mosMlcReadDemo: () => okay?.({configured: false}),
+      mosMlcInspectImport: (data: string) => {
+        const ready = atob(data) === 'valid';
+        okay?.({sheet: 'Works', rowCount: 1, ready, works: [{
+          title: 'Fixture song', writerNames: ['Example Writer'], publishers: [],
+          sourceRows: [2], issues: ready ? [] : ['Row 2: check publisher IPI.']
+        }]});
+      },
+      mosMlcDownloadImport: (_data: string, _template: string, approved: boolean) => {
+        if (!approved || ++calls === 1) fail?.({message: 'Select the verified, unedited template.'});
+        else okay?.({name: 'MLC-New-Works.xlsx', base64: 'UEs='});
+      }
+    });
+    (window as any).google = {script: {run: client()}};
+  });
+  await openView(page, 'mlc');
+  await page.getByText('Import a list of works from Excel', {exact: true}).click();
+  const picker = page.getByLabel('Excel list of works');
+  const file = (data: string) => ({name: 'list.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from(data)});
+  const check = page.getByRole('button', {name: 'Check workbook'});
+  const download = page.getByRole('button', {name: 'Download MLC workbook'});
+  await picker.setInputFiles(file('invalid'));
+  await check.click();
+  await expect(page.getByText('Row 2: check publisher IPI.')).toBeVisible();
+  await expect(download).toBeHidden();
+  await picker.setInputFiles(file('valid'));
+  await check.click();
+  await expect(download).toBeVisible();
+  await download.click();
+  await expect(page.locator('#mlc-import-download-status')).toContainText('Check the confirmation box');
+  await page.locator('#mlc-import-reviewed').check();
+  await page.locator('#mlc-import-template').setInputFiles(file('template'));
+  await download.click();
+  await expect(page.locator('#mlc-import-download-status')).toContainText('Select the verified');
+  const downloaded = page.waitForEvent('download');
+  await download.click();
+  expect((await downloaded).suggestedFilename()).toBe('MLC-New-Works.xlsx');
+  await expect(page.getByRole('link', {name: /Open Member Hub/})).toBeVisible();
+  await picker.setInputFiles(file('invalid'));
+  await expect(download).toBeHidden();
+  await expect(page.locator('#mlc-import-reviewed')).not.toBeChecked();
+});
+
 async function openView(page: import('@playwright/test').Page, view: string) {
   await page.route('http://localhost/console', route => route.fulfill({
     contentType: 'text/html', body: renderConsole(view)
@@ -62,35 +111,39 @@ async function consolePage(page: import('@playwright/test').Page, ready: boolean
 }
 test('report picker and drop zone both require explicit submission to the queue', async ({page}) => {
   await consolePage(page, true);
-  const picker = page.getByLabel('Choose PDF');
+  const picker = page.getByLabel('Choose report');
   const add = page.getByRole('button', {name:'Add to queue'});
   await expect(add).toBeDisabled();
-  await picker.setInputFiles({name:'picked.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.7')});
-  await expect(page.locator('#report-selected')).toContainText('picked.pdf');
+  await picker.setInputFiles({name:'unsupported.xlsx',mimeType:'application/octet-stream',buffer:Buffer.from('unsupported')});
+  await expect(add).toBeDisabled();
+  await picker.setInputFiles({name:'picked.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Rating\nFixture DJ,4')});
+  await expect(page.locator('#report-selected')).toContainText('picked.csv');
   await add.click();
-  await expect(page.locator('#report-upload-message')).toHaveText('PDF added to the queue. Daily pickup is off.');
+  await expect(page.locator('#report-upload-message')).toHaveText('Report added to the queue. Daily pickup is off.');
   await expect(page.locator('#pickup-queue')).toHaveText('4 reports waiting');
   await expect(add).toBeDisabled();
   const drop = await page.evaluateHandle(() => {
     const files = new DataTransfer();
-    files.items.add(new File(['%PDF-1.7'], 'dropped.pdf', {type:'application/pdf'}));
+    files.items.add(new File([new Uint8Array([0x50, 0x4b, 3, 4])], 'dropped.docx',
+      {type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));
     return files;
   });
   await page.locator('#report-drop').dispatchEvent('drop', {dataTransfer:drop});
-  await expect(page.locator('#report-selected')).toContainText('dropped.pdf');
+  await expect(page.locator('#report-selected')).toContainText('dropped.docx');
   const calls = () => page.evaluate(() => (window as any).testCalls.map((call: {method:string}) => call.method));
   expect((await calls()).filter((method: string) => method === 'mosUploadPickupReport')).toHaveLength(1);
   await add.click();
   await expect(add).toBeDisabled();
-  await expect(page.locator('#report-upload-message')).toHaveText('PDF added to the queue. Daily pickup is off.');
+  await expect(page.locator('#report-upload-message')).toHaveText('Report added to the queue. Daily pickup is off.');
   const methods = await calls();
   expect(methods.filter((method: string) => method === 'mosUploadPickupReport')).toHaveLength(2);
   const payloads = await page.evaluate(() => (window as any).testCalls.filter(
     (call: {method:string}) => call.method === 'mosUploadPickupReport').map(
       (call: {args:unknown[]}) => call.args[0]));
-  expect(payloads).toEqual(['picked.pdf', 'dropped.pdf'].map(name => ({
-    name, base64: Buffer.from('%PDF-1.7').toString('base64')
-  })));
+  expect(payloads).toEqual([
+    {name: 'picked.csv', base64: Buffer.from('Name,Rating\nFixture DJ,4').toString('base64')},
+    {name: 'dropped.docx', base64: Buffer.from([0x50, 0x4b, 3, 4]).toString('base64')}
+  ]);
   expect(methods).not.toContain('mosSetDailyPickup');
   expect(methods).not.toContain('mosStartDocumentTest');
 });
@@ -147,10 +200,13 @@ test('a late manual batch cannot undo cancellation after navigating away and bac
   page.on('dialog', dialog => dialog.accept());
   await page.locator('#document-start').click();
   await expect(page.locator('#document-pause')).toBeVisible();
+  await expect(page.locator('#contact-review')).toBeHidden();
+  await expect(page.locator('#contact-review-wait')).toBeVisible();
   await page.getByRole('button', {name: 'Overview', exact: true}).click();
   await page.getByRole('button', {name: 'Open reports'}).click();
   await page.locator('#document-cancel').click();
   await expect(page.locator('#report-state')).toHaveText('Cancelled');
+  await expect(page.locator('#contact-review')).toBeVisible();
   await page.evaluate(() => (window as any).finishBatch());
   await expect(page.locator('#report-state')).toHaveText('Cancelled');
   await expect(page.locator('#document-resume')).toBeHidden();

@@ -1,0 +1,99 @@
+<section id="settings" hidden>
+<style>
+#preferences { display:grid;gap:16px }
+#preferences fieldset {min-width:0;margin:0;border:1px solid var(--edge);border-radius:8px;background:var(--surface);padding:16px 20px}
+#preferences legend {font-size:1.05rem;font-weight:650;padding:0 6px}
+#preferences .fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:14px}
+#preferences label {display:grid;gap:5px}
+#preferences input {font:inherit;box-sizing:border-box;width:100%;padding:9px;border:1px solid var(--edge);border-radius:4px;background:var(--paper);color:var(--ink)}
+#preferences output {display:block;margin-top:8px}
+</style>
+<h1 tabindex="-1">Settings</h1>
+<form id="preferences">
+<fieldset><legend>Google resources</legend><div id="resource-fields" class="fields"></div>
+<button type="button" id="inspect">Verify resources</button><output id="resource-names"></output></fieldset>
+<fieldset><legend>OpenAI connection</legend><label>New API key<input type="password" name="key" autocomplete="new-password"></label><button type="button" id="test-key">Test connection</button><output id="key-status"></output></fieldset>
+<fieldset><legend>Report pickup</legend><div class="fields"><label>Preferred time<input type="time" name="time" required></label><label>Time zone<input name="zone" required></label></div>
+<p id="pickup-pref"></p><button type="button" id="pickup-toggle" hidden></button></fieldset>
+<fieldset><legend>MLC defaults</legend><div id="default-fields" class="fields"></div></fieldset>
+<fieldset><legend>Mediabase submitter defaults</legend><div class="fields" id="submitter-fields"></div><p>Applied to new recording reviews opened from MOS. Each recording remains editable.</p></fieldset>
+<fieldset><legend>Mediabase on this computer</legend>
+<select aria-label="Installer platform" id="helper-platform"><option value="mac">macOS</option><option value="win">Windows</option></select>
+<button type="button" id="installer">Download Audio Intake installer</button>
+<button type="button" id="helper-check">Check Audio Intake</button>
+<output id="helper-result"></output><p id="platform-help"></p></fieldset>
+<div><button type="submit" class="primary" id="save-prefs" disabled>Save settings</button></div>
+<output role="status" id="settings-result"></output>
+</form></section>
+<script>
+const preferences=(()=>{
+  const form=el('preferences'), fields=form.elements;
+  const resources={PARSER_INPUT_FOLDER:'Incoming reports folder',PARSER_OUTPUT_FOLDER:'Processed reports folder',CONTACT_DATABASE_SPREADSHEET_ID:'Contacts spreadsheet',SPREADSHEET_DATA_EXTRACTION:'Extraction spreadsheet'};
+  const defaults={first:'Writer first name',last:'Writer last name',writerIpi:'Writer IPI',publisher:'Publisher',publisherIpi:'Verified publisher IPI',share:'Suggested collection share (%)'};
+  for(const [group,labels] of [['resource-fields',resources],['default-fields',defaults]]) {
+    for(const [name,title] of Object.entries(labels)){
+      const label=document.createElement('label'),input=document.createElement('input');
+      label.textContent=title;input.name=name;input.required=!['first','publisherIpi'].includes(name);label.append(input);el(group).append(label);
+    }
+  }
+  let saved,verified='',busy=false;
+  const mb={submitterName:'Submitter name',email:'Submitter email',company:'Company',phone:'Phone',label:'Label',reviewerName:'Reviewed by'};
+  for(const [key,title] of Object.entries(mb)){
+    const label=document.createElement('label'),input=document.createElement('input');
+    input.name='mb_'+key;input.type=key==='email'?'email':key==='phone'?'tel':'text';
+    input.maxLength=({email:254,phone:50,label:50})[key]||120;
+    label.textContent=title;label.append(input);el('submitter-fields').append(label);
+  }
+  const ids=()=>Object.fromEntries(Object.keys(resources).map(k=>[k,fields[k].value.trim()]));
+  function draw(p){
+    saved=p;el('settings').querySelector('h1').textContent=p.ready?'Settings':'Set up MOS';
+    for(const key of Object.keys(resources))fields[key].value=p.resources[key];
+    for(const key of [...Object.keys(defaults),'time','zone'])fields[key].value=p[key];
+    fields.key.value='';el('key-status').textContent=p.keySet?'Key configured':'Key needed for report research';
+    el('pickup-pref').textContent=p.enabled?'Pickup enabled around '+p.time+' '+p.zone:p.released?'Pickup off':'Pickup off pending queue handoff';
+    el('pickup-toggle').hidden=!p.released;el('pickup-toggle').textContent=p.enabled?'Turn off pickup':'Enable pickup';
+    mlc.applyDefaults(p);
+    for(const key of Object.keys(mb)) fields['mb_'+key].value=p.submitter?.[key]||'';
+  }
+  async function action(id,fn){
+    if(busy)return;busy=true;
+    try{await fn();}catch(e){el(id).textContent=e.message || 'Request failed. Try again.';}finally{busy=false;}
+  }
+  form.oninput=()=>{el('settings-result').textContent='';if(verified!==JSON.stringify(ids())){verified='';el('save-prefs').disabled=true;el('resource-names').textContent='';}};
+  el('inspect').onclick=()=>action('resource-names',async()=>{
+    const values=ids();verified='';el('save-prefs').disabled=true;
+    const result=await rpc(s=>s.finalInspect(values));
+    if(JSON.stringify(values)!==JSON.stringify(ids()))return;
+    el('resource-names').textContent=Object.keys(resources).map(k=>resources[k]+' · '+result.names[k]).join(' | ');
+    verified=JSON.stringify(values);el('save-prefs').disabled=false;
+  });
+  form.onsubmit=e=>{e.preventDefault();action('settings-result',async()=>{
+    if(verified!==JSON.stringify(ids()))throw Error('Verify the Google resources before saving.');
+    const profile=Object.fromEntries(Object.keys(mb).map(k=>[k,fields['mb_'+k].value]));
+    const submitter=saved?.submitter || Object.values(profile).some(Boolean)?profile:null;
+    draw(await rpc(s=>s.finalSave({...Object.fromEntries(new FormData(form)),resources:ids(),submitter})));
+    el('settings-result').textContent='Settings saved.';
+  });};
+  el('test-key').onclick=()=>action('key-status',async()=>{el('key-status').textContent=await rpc(s=>s.finalTestConnection(fields.key.value));});
+  el('pickup-toggle').onclick=()=>action('pickup-pref',async()=>{await rpc(s=>s.mosSetDailyPickup(!saved.enabled)); draw(await rpc(s=>s.finalSettings()));});
+  el('helper-check').onclick=()=>action('helper-result',async()=>{
+    el('helper-result').textContent='Checking…';
+    const response=await fetch('http://127.0.0.1:4318/ready',{credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(4000)});
+    if(!response.ok || !(await response.text()).startsWith('MOS Audio Intake is ready.'))throw Error('Audio Intake could not be verified on this computer.');
+    el('helper-result').textContent='Audio Intake is ready.';
+  });
+  const platform=el('helper-platform');
+  platform.value=/Win/i.test(navigator.platform)?'win':'mac';
+  platform.onchange=()=>{el('platform-help').textContent='Requires Node.js 22 or later. Extract the ZIP and double-click Install Audio Intake.'+(platform.value==='mac'?'command':'cmd')+'. Then select Check Audio Intake.';};
+  platform.onchange();
+  el('installer').onclick=()=>action('helper-result',async()=>{
+    const target=platform.value, data=await rpc(s=>s.finalAudioInstaller(target));
+    const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+    const url=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
+    const link=document.createElement('a');link.href=url;link.download='MOS Audio Intake '+(target==='mac'?'macOS':'Windows')+'.zip';link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  });
+  return {get submitter(){return saved?.submitter;},get ready(){return !!saved?.ready;},open(){if(!saved)action('settings-result',async()=>draw(await rpc(s=>s.finalSettings())));}};
+})();
+preferences.open();
+</script>

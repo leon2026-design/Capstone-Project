@@ -67,11 +67,17 @@ function mosGetSetupStatus() {
   return {consoleVersion: '1', configuration: mosValidateConfiguration(), workflows: mosListWorkflows()};
 }
 
+function mosRequireContactReviewIdle_() {
+  const run = mosDocumentRead_();
+  if (run?.state === 'RUNNING' || run?.lease?.expiresAt > Date.now()) throw Error('CONTACT_REVIEW_BATCH_ACTIVE');
+}
+
 function mosContactReviewer_(write) {
   const policy = mosPolicy_();
   if (!policy.ok) throw Error('CONTACT_REVIEW_UNAVAILABLE');
   const email = Session.getActiveUser().getEmail();
-  if (!email) throw Error('CONTACT_REVIEW_ACCESS_REQUIRED');
+  if (!email) throw Error('CONTACT_REVIEW_IDENTITY_REQUIRED');
+  mosRequireContactReviewIdle_();
   const file = DriveApp.getFileById(policy.properties.CONTACT_DATABASE_SPREADSHEET_ID);
   const permission = String(file.getAccess(email));
   const canEdit = ['OWNER', 'ORGANIZER', 'FILE_ORGANIZER', 'EDIT'].includes(permission);
@@ -153,7 +159,7 @@ function mosReviewContactCandidate(id, decision, notes) {
   const {ss, email} = mosContactReviewer_(true);
   if (typeof id !== 'string' || typeof decision !== 'string' || typeof notes !== 'string' ||
       !notes.trim() || notes.length > 500) throw Error('REVIEW_NOTE_REQUIRED');
-  return djEnrichmentReview(ss, id, decision, email, notes);
+  return djEnrichmentReview(ss, id, decision, email, notes, mosRequireContactReviewIdle_);
 }
 
 // Only static template calls include HTML. Request parameters select a view, never a file.

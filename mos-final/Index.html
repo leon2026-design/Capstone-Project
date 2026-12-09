@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Music Operations Suite</title>
+  <script>
+    const systemTheme = matchMedia('(prefers-color-scheme: dark)');
+    let themePreference;
+    try { themePreference = localStorage.getItem('mos-console-theme'); } catch {}
+    function applyTheme() {
+      const dark = themePreference === 'dark' || (themePreference !== 'light' && systemTheme.matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      const toggle = document.getElementById('dark-mode');
+      if (toggle) toggle.checked = dark;
+    }
+    applyTheme();
+    systemTheme.addEventListener('change', applyTheme);
+  </script>
+  <?!= mosView_('ConsoleStyles') ?>
+</head>
+<body data-initial="<?= initialView ?>" data-console="<?= consoleUrl ?>">
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v9H3zM14 3h7v5h-7zM3 16h7v5H3zM14 12h7v9h-7z"/></symbol>
+  <symbol id="chart" viewBox="0 0 24 24"><path stroke-width="3" d="M5 20V10m7 10V4m7 16v-7"/></symbol>
+  <symbol id="radio" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="14" rx="2"/><path d="M4 7l14-5M3 11h18M7 15h3m-3 3h3"/><circle cx="16.5" cy="16" r="2"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M3 6v15h15M7 3h14v14H7zM15 12V6h3"/><circle cx="13.5" cy="12" r="1.5"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="M8 6l-6 6 6 6m8-12 6 6-6 6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
+</svg>
+<aside>
+  <div class="brand">
+    <div><strong>MOS</strong><span>Music Operations Suite</span></div>
+    <label class="theme-toggle"><input id="dark-mode" type="checkbox"> Dark mode</label>
+    <button id="menu" aria-expanded="false" aria-controls="navigation">Menu</button>
+  </div>
+  <nav id="navigation" aria-label="Main">
+    <button data-view="overview"><svg aria-hidden="true"><use href="#grid"/></svg>Overview</button>
+    <button data-view="reports"><svg aria-hidden="true"><use href="#chart"/></svg>Reports
+      <span id="nav-count" hidden></span>
+    </button>
+    <a id="audio-intake" href="http://127.0.0.1:4318/#from-console" target="_top"><svg aria-hidden="true"><use href="#radio"/></svg>Mediabase</a>
+    <button data-view="mlc"><svg aria-hidden="true"><use href="#music"/></svg>MLC Works</button>
+    <button data-view="settings"><svg aria-hidden="true"><use href="#code"/></svg>Settings</button>
+  </nav>
+</aside>
+<script>
+  const el = id => document.getElementById(id);
+  applyTheme();
+  el('dark-mode').addEventListener('change', event => {
+    themePreference = event.currentTarget.checked ? 'dark' : 'light';
+    try { localStorage.setItem('mos-console-theme', themePreference); } catch {}
+    applyTheme();
+  });
+  const visible = id => !el(id).hidden && !document.hidden;
+  function append(parent, tag, value, className = '') {
+    const node = document.createElement(tag);
+    node.textContent = value;
+    node.className = className;
+    parent.append(node);
+    return node;
+  }
+  function rpc(send) {
+    return new Promise((resolve, reject) => {
+      send(google.script.run.withSuccessHandler(resolve).withFailureHandler(reject));
+    });
+  }
+  function loading(button, label) {
+    const original = button.textContent;
+    button.disabled = true;
+    button.textContent = label;
+    return () => {
+      button.textContent = original;
+      button.disabled = false;
+    };
+  }
+  function sheetLink(link, url) {
+    link.hidden = !/^https:\/\/docs\.google\.com\/spreadsheets\//.test(url);
+    if (!link.hidden) link.href = url;
+    else link.removeAttribute('href');
+  }
+</script>
+<main>
+  <button id="back-overview" class="link" data-view="overview" hidden>
+    <svg aria-hidden="true"><use href="#arrow"/></svg>Back to Overview
+  </button>
+  <div class="notice" id="audio-help" role="status" hidden>
+    <p id="audio-message"></p>
+    <a id="audio-direct" target="_top" hidden>Open Mediabase directly</a>
+  </div>
+  <section id="overview" hidden>
+    <h1 tabindex="-1">Overview</h1>
+    <div id="alert" class="panel row" hidden>
+      <span id="overview-alert" role="status"></span>
+      <button class="link" data-view="reports">Review in Reports</button>
+    </div>
+    <div class="workflows">
+      <div class="workflow">
+        <svg aria-hidden="true"><use href="#chart"/></svg>
+        <div><h2>Reports</h2><p id="queue-summary">Checking the queue…</p></div>
+        <button class="link" data-view="reports">Open reports <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+      <div class="workflow">
+        <svg aria-hidden="true"><use href="#radio"/></svg>
+        <div><h2>Mediabase</h2><p>Inspect a recording and review its release details.</p></div>
+        <a class="link" href="http://127.0.0.1:4318/#from-console" target="_top">Choose audio <svg aria-hidden="true"><use href="#arrow"/></svg></a>
+      </div>
+      <div class="workflow">
+        <svg aria-hidden="true"><use href="#music"/></svg>
+        <div><h2>MLC Works</h2><p>Review lookup decisions and prepare a workbook.</p></div>
+        <button class="link" data-view="mlc">Open works <svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+    </div>
+    <details class="help">
+      <summary>Audio intake connection help</summary>
+      <p><a href="http://127.0.0.1:4318/ready" target="_blank" rel="noopener">Check this computer’s audio service</a>.
+        If it’s unavailable, start MOS Audio Intake on this computer and try again.
+        The helper opens in this tab. Production Mediabase submissions are disabled.</p>
+    </details>
+  </section>
+  <?!= mosView_('ReportsView') ?>
+  <?!= mosView_('MlcDevPage') ?>
+  <?!= mosView_('Settings') ?>
+</main>
+<script>
+  function menu(open) {
+    el('menu').setAttribute('aria-expanded', String(open));
+    el('navigation').classList.toggle('open', open);
+  }
+  el('menu').onclick = () => menu(el('menu').getAttribute('aria-expanded') !== 'true');
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && el('navigation').classList.contains('open')) {
+      menu(false);
+      el('menu').focus();
+    }
+  });
+  function navigate(view) {
+    if (document.body.dataset.initial === 'settings' && !preferences.ready) view='settings';
+    menu(false);
+    audioCheck?.abort();
+    audioCheck = null;
+    el('audio-help').hidden = true;
+    el('back-overview').hidden = view === 'overview';
+    for (const section of document.querySelectorAll('main > section')) section.hidden = section.id !== view;
+    for (const button of document.querySelectorAll('nav [data-view]')) {
+      if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    el(view).querySelector('h1').focus({preventScroll: true});
+    window.scrollTo(0, 0);
+    reports.refresh();
+    if (view === 'mlc') mlc.read();
+    if (view === 'settings') preferences.open();
+  }
+  document.querySelectorAll('[data-view]').forEach(button => {
+    button.onclick = () => navigate(button.dataset.view);
+  });
+  // Keep the return URL in the fragment so it never reaches the local server.
+  let audioCheck;
+  const audioDirect = el('audio-direct');
+  const intakeUrl = new URL(el('audio-intake').href);
+  if (document.body.dataset.console) {
+    intakeUrl.hash = 'from-console?' + new URLSearchParams({console: document.body.dataset.console});
+  }
+  audioDirect.href = intakeUrl.href;
+  audioDirect.onclick = event => {
+    if(preferences.submitter && intakeUrl.hash.startsWith('#from-console?')){
+      const target=new URL(intakeUrl);
+      const params=new URLSearchParams(target.hash.slice('#from-console?'.length));
+      params.set('submitter',JSON.stringify(preferences.submitter));
+      target.hash='from-console?'+params;
+      audioDirect.href=target.href;
+    }
+    if (reports.advancing() && !confirm('Leaving this tab interrupts manual processing. The current request may finish and incur charges. Return to Reports and resume to continue. Leave now?')) {
+      event.preventDefault();
+      el('audio-help').hidden = true;
+    }
+  };
+  async function checkAudio(event) {
+    event.preventDefault();
+    menu(false);
+    audioCheck?.abort();
+    const check = new AbortController();
+    audioCheck = check;
+    const timer = setTimeout(() => check.abort(), 3000);
+    el('audio-help').hidden = false;
+    audioDirect.hidden = true;
+    el('audio-message').textContent = 'Checking this computer for Mediabase…';
+    try {
+      const result = await fetch(new URL('/ready', intakeUrl), {
+        signal: check.signal, credentials: 'omit', cache: 'no-store', redirect: 'error'
+      });
+      if (!result.ok || !(await result.text()).startsWith('MOS Audio Intake is ready.')) throw Error();
+      if (audioCheck !== check || check.signal.aborted) return;
+      // Apps Script can require a second user gesture to navigate the top frame.
+      el('audio-message').textContent = 'Mediabase is ready on this computer.';
+      audioDirect.hidden = false;
+      audioDirect.click();
+    } catch {
+      if (audioCheck !== check) return;
+      el('audio-message').textContent = 'The browser couldn’t verify the local connection. If MOS Audio Intake is running, open Mediabase directly. Otherwise, start MOS Audio Intake on this computer and try again.';
+      audioDirect.hidden = false;
+    } finally {
+      clearTimeout(timer);
+      if (audioCheck === check) audioCheck = null;
+    }
+  }
+  for (const link of document.querySelectorAll('a[href$="#from-console"]')) {
+    link.href = intakeUrl.href;
+    link.onclick = checkAudio;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    reports.refresh();
+
+  });
+  navigate(document.body.dataset.initial);
+</script>
+</body>
+</html>

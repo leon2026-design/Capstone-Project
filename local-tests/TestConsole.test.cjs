@@ -6,7 +6,7 @@ const {setup} = require('./support/marketingFixture.cjs');
 
 function fixture() {
   // Reuse the project's lock/clock/Utilities/VM fixture; stub all resource access.
-  const t = setup(['MarketingAgent.js', 'test-console/Config.js', 'test-console/Console.js']);
+  const t = setup(['MarketingAgent.js', 'test-console/Config.js', 'test-console/DocumentRun.js', 'test-console/Console.js']);
   for (const key of Object.keys(t.properties)) delete t.properties[key];
   t.context.PropertiesService.getScriptProperties = () => ({
     getProperty: key => t.properties[key] ?? null,
@@ -46,7 +46,7 @@ test('contact review rejects anonymous callers and denies decisions to viewers',
   t.c.Session = {getActiveUser: () => ({getEmail: () => email})};
   t.c.DriveApp.getFileById = id => ({isTrashed: () => false, getId: () => id,
     getAccess: () => permission});
-  assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_ACCESS_REQUIRED/);
+  assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_IDENTITY_REQUIRED/);
   email = 'reviewer@example.test';
   assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_ACCESS_REQUIRED/);
   permission = 'VIEW';
@@ -205,4 +205,17 @@ test('HTML service serves static setup and browser renders with textContent', ()
   const html = require('../scripts/preview-mos-console.cjs').renderConsole();
   assert.ok(html.includes('textContent'));assert.ok(!html.includes('innerHTML'));
   assert.ok(html.includes("mosRunWorkflow('offline.demo')"));
+});
+
+test('contact review is blocked for a running report and a pending cancellation', () => {
+  const t = fixture();
+  configure(t);
+  t.c.Session = {getActiveUser: () => ({getEmail: () => 'reviewer@example.test'})};
+  for (const run of [{state:'RUNNING'}, {state:'CANCELLED', lease:{expiresAt:t.clock.now + 1000}}]) {
+    t.properties.MOS_DOCUMENT_RUN = JSON.stringify(run);
+    assert.throws(() => t.c.mosGetContactReviewQueue(), /CONTACT_REVIEW_BATCH_ACTIVE/);
+    assert.throws(() => t.c.mosReviewContactCandidate('candidate','REJECT','Reviewed'), /CONTACT_REVIEW_BATCH_ACTIVE/);
+  }
+  t.properties.MOS_DOCUMENT_RUN = JSON.stringify({state:'PAUSED'});
+  assert.doesNotThrow(() => t.c.mosRequireContactReviewIdle_());
 });

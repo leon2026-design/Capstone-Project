@@ -170,6 +170,7 @@ test('live capability is disabled by default', async () => {
 
 test('browser session disables scripts and freezes all requests before showing reviewed values', async ({ browser }) => {
   let context: Awaited<ReturnType<Browser['newContext']>> | undefined;
+  let fixtureRequests = 0;
   const launcher = async () => ({
     async newContext(options: Parameters<Browser['newContext']>[0]) {
       expect(options).toMatchObject({ viewport: null, javaScriptEnabled: false, serviceWorkers: 'block', acceptDownloads: false });
@@ -179,15 +180,19 @@ test('browser session disables scripts and freezes all requests before showing r
         deviceScaleFactor: undefined,
         isMobile: undefined
       });
-      const newPage = context.newPage.bind(context);
+      const testContext = context;
+      const newPage = testContext.newPage.bind(testContext);
       context.newPage = async () => {
-        const page = await newPage();
-        page.goto = (async () => {
-          await page.setContent(markup() + '<script>window.siteScriptRan=true</script>');
-          return { ok: () => true };
-        }) as unknown as typeof page.goto;
-        page.url = () => MEDIABASE_INSPECTION_URL;
-        return page;
+        // Serve the allowed document offline. This route stays registered so a missing
+        // freeze would let the second navigation load the same fixture successfully.
+        await testContext.route(MEDIABASE_INSPECTION_URL, async route => {
+          fixtureRequests++;
+          await route.fulfill({
+            contentType: 'text/html',
+            body: markup() + '<script>document.body.dataset.siteScriptRan = "true"</script>'
+          });
+        });
+        return newPage();
       };
       return context;
     },
@@ -197,17 +202,19 @@ test('browser session disables scripts and freezes all requests before showing r
   try {
     await session.open(plan());
     const page = context!.pages()[0];
-    expect(await page.evaluate(() => (window as unknown as Record<string, unknown>).siteScriptRan)).toBeUndefined();
-    const success = await page.evaluate(async url => {
-      try { await fetch(url); return true; } catch { return false; }
-    }, MEDIABASE_INSPECTION_URL);
-    expect(success).toBe(false);
+    expect(fixtureRequests).toBe(1);
+    await expect(page.locator('body[data-site-script-ran]')).toHaveCount(0);
+    await expect(page.locator('[name=ExactTitle]')).toHaveValue(record.title);
     await expect(page.locator('[name=AudioFile]')).toBeDisabled();
+    await expect(page.goto(MEDIABASE_INSPECTION_URL, { timeout: 5000 })).rejects.toThrow(/NS_ERROR|net::ERR|blocked|cancelled/i);
+    expect(fixtureRequests).toBe(1);
   } finally { await session.close(); }
 });
 
-for (const liveRelease of [false, true]) test(liveRelease ? 'operator can submit the verified audio to the intercepted official form' : 'locked live form reads back the selected audio and blocks a submit request', async ({ browser, browserName }, info) => {
+for (const mode of ['preview', 'manual', 'direct'] as const) test(`verified Mediabase form handles ${mode} mode`, async ({ browser, browserName }, info) => {
   test.skip(browserName !== 'chromium', 'The production preview opens Chromium.');
+  const liveRelease = mode !== 'preview';
+  const sent: Buffer[] = [];
   let context: Awaited<ReturnType<Browser['newContext']>> | undefined;
   const launcher = async () => ({
     async newContext(options: Parameters<Browser['newContext']>[0]) {
@@ -217,6 +224,11 @@ for (const liveRelease of [false, true]) test(liveRelease ? 'operator can submit
       const newPage = context.newPage.bind(context);
       context.newPage = async () => {
         const page = await newPage();
+        if (mode === 'direct') await page.route('**/mbapp/NewMusicNotification', async route => {
+          if (route.request().method() !== 'POST') return route.fallback();
+          sent.push(route.request().postDataBuffer()!);
+          await route.fulfill({ contentType: 'text/html', body: 'Fixture receipt' });
+        });
         await page.route(MEDIABASE_INSPECTION_URL, route => route.fulfill({ contentType: 'text/html',
           body: markup().replace('action="/must-never-submit"',
             'action="/mbapp/NewMusicNotification" enctype="multipart/form-data"') }), { times: 1 });
@@ -237,6 +249,18 @@ for (const liveRelease of [false, true]) test(liveRelease ? 'operator can submit
   const p = plan();
   p.upload = { fileName: 'fiction.mp3', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
   try {
+    if (mode === 'direct') {
+      audio.beginSubmit = async () => {
+        expect(sent).toHaveLength(0);
+        attempts.push('recorded');
+      };
+      expect(await session.open(p, audio, true, true)).toMatchObject({ status: 'LIVE_SUBMISSION_OUTCOME_UNKNOWN' });
+      await expect(context!.pages()[0].locator('body')).toHaveText('Fixture receipt');
+      expect(attempts).toHaveLength(1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].toString()).toContain('filename="fiction.mp3"');
+      return;
+    }
     if (liveRelease) {
       expect(await session.open(p, audio, true, true)).toMatchObject({ status: 'LIVE_FORM_READY_FOR_OPERATOR' });
       const page = context!.pages()[0];

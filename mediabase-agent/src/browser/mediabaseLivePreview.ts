@@ -22,12 +22,13 @@ export type LivePreviewResult = {
   radioGroupsChecked: number;
   readyForSubmission: boolean;
 } & ({ status: "LIVE_TEXT_PREVIEW_VERIFIED"; audioFilesAttached: 0 } |
-  { status: "LIVE_AUDIO_PREVIEW_VERIFIED" | "LIVE_FORM_READY_FOR_OPERATOR"; audioFilesAttached: 1; audioHashVerified: true });
+  { status: "LIVE_AUDIO_PREVIEW_VERIFIED" | "LIVE_FORM_READY_FOR_OPERATOR" | "LIVE_SUBMISSION_OUTCOME_UNKNOWN"; audioFilesAttached: 1; audioHashVerified: true });
 export type LivePreviewAudio = {
   path: string;
   recordingYear: string | null;
   remove(): Promise<void>;
   submitted?(timestamp: string): void;
+  beginSubmit?(): Promise<void>;
 };
 export interface LiveFormPreview {
   open(plan: ExpectedFormState, audio?: LivePreviewAudio, nativeLayout?: boolean, liveRelease?: boolean): Promise<LivePreviewResult>;
@@ -281,7 +282,7 @@ export function createLiveFormPreview(
         }
         const result = await fillLiveTextPreview(page, plan, nativeLayout, liveRelease);
         if (audio) {
-          if (liveRelease) {
+          if (liveRelease && !audio.beginSubmit) {
             const endpoint = MEDIABASE_INSPECTION_URL.toLowerCase();
             page.on("request", request => {
               if (request.method() === "POST" && request.url().toLowerCase() === endpoint) {
@@ -294,6 +295,20 @@ export function createLiveFormPreview(
           page.once("close", () => { if (browser === current) void close().catch(() => undefined); });
         }
         releaseWindowOpen = liveRelease;
+        if (liveRelease && audio?.beginSubmit) {
+          const submit = page.locator("#app-frm-new-music-notification").getByRole("button", { name: "Submit", exact: true });
+          if (await submit.count() !== 1 || !await submit.isVisible() || !await submit.isEnabled()) throw Error("LIVE_SUBMIT_CONTROL_CHANGED");
+          await audio.beginSubmit();
+          const uploadFinished = page.waitForEvent("requestfinished", {
+            predicate: request => request.method() === "POST" &&
+              request.url().toLowerCase() === MEDIABASE_INSPECTION_URL.toLowerCase(),
+            timeout: 60000
+          }).catch(() => undefined);
+          // A click can reach Mediabase even when Playwright loses the response.
+          await submit.click({ timeout: 15000 }).catch(() => undefined);
+          await uploadFinished;
+          return { ...result, status: "LIVE_SUBMISSION_OUTCOME_UNKNOWN", readyForSubmission: false, audioFilesAttached: 1, audioHashVerified: true };
+        }
         if (!liveRelease) {
           expiry = setTimeout(() => { void close().catch(() => undefined); }, 10 * 60_000);
           expiry.unref();

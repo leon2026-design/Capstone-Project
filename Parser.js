@@ -47,18 +47,20 @@ function processNewPDFs(run) {
         const type = file.getMimeType();
         const word = ["application/msword",
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(type);
-        if (type === MimeType.CSV) continue;
-        if (type !== "application/pdf" && !word) { stats.unsupported++; continue; }
+        const scheduledCsv = !!pickupId && type === MimeType.CSV;
+        if (type === MimeType.CSV && !scheduledCsv) continue;
+        if (type !== "application/pdf" && !word && !scheduledCsv) { stats.unsupported++; continue; }
         if (typeof mosDocumentWasCancelled_ === 'function' && mosDocumentWasCancelled_(file.getId())) continue;
         // Conversion is temporary; the original Word file remains the source.
         const result = marketingProcessReport_(file,
-          () => word ? marketingWordPdfBlob_(file) : file.getBlob(), targetFolder, run);
+          () => word ? marketingWordPdfBlob_(file) : file.getBlob(), targetFolder, run,
+          scheduledCsv ? marketingReadCampaignCsv_ : undefined);
         stats[result.state]++;
         stats.failed += result.failed;
         stats.deferred = stats.deferred || result.deferred;
       } catch (error) {
         if (error.leaseLost || error.message === 'DOCUMENT_CANCELLED_BY_USER' || pickupId && ['SHEET_CAPACITY_FAILED', 'REPORT_FINGERPRINT_NOT_SAVED',
-          'DUPLICATE_REPORT_HISTORY_MISSING', 'DOCUMENT_CONTENT_CHANGED'].includes(error.code)) throw error;
+          'DUPLICATE_REPORT_HISTORY_MISSING', 'DOCUMENT_CONTENT_CHANGED', 'INVALID_CAMPAIGN_CSV'].includes(error.code || error.message)) throw error;
         stats.failed++;
         logMarketingFailure_("REPORT", file.getId(), error);
       }
@@ -84,6 +86,29 @@ function marketingWordPdfBlob_(file) {
   } finally {
     DriveApp.getFileById(converted.id).setTrashed(true);
   }
+}
+
+// The first row is the campaign header. Preserve text and let the contact importer
+// apply the same field aliases and identity rules it uses for extracted PDFs.
+function marketingReadCampaignCsv_(text) {
+  let table;
+  try {
+    if (text.includes('\u0000')) throw new Error('Binary data');
+    table = Utilities.parseCsv(text.replace(/^\uFEFF/, ''));
+  } catch (_) {
+    throw new Error('INVALID_CAMPAIGN_CSV');
+  }
+  const [header, ...data] = table.filter(row => row.some(trimCellText));
+  if (!header || !data.length || data.some(row => row.length !== header.length)) throw new Error('INVALID_CAMPAIGN_CSV');
+  const headers = header.map(canonicalCampaignReportHeader);
+  const keys = headers.map(normalizeKey);
+  if (keys.includes('') || new Set(keys).size !== keys.length) throw new Error('INVALID_CAMPAIGN_CSV');
+  const fields = identifyContactFields(headers);
+  if (!data.some(row => {
+    const contact = readContactFromRow(fields, row);
+    return contact['Name / DJ Alias'] || contact.Email || contact['Social Accounts'] || contact['Station / Venue / Organization'];
+  })) throw new Error('INVALID_CAMPAIGN_CSV');
+  return marketingCleanReportRecords_(data.map(row => Object.fromEntries(headers.map((key, index) => [key, row[index]]))));
 }
 
 /**
@@ -295,7 +320,7 @@ function marketingFinalizeReport_(file, records, targetFolder, digest) {
   if (digest) marketingCheckReportDigest_(fullDigest, digest);
   if (props.getProperty(checkpointKey)) return marketingResumeCheckpoint_(file, targetFolder, fullDigest);
   const ss = SpreadsheetApp.openById(SPREADSHEET_DATA_EXTRACTION);
-  const name = file.getName().replace(/\.(pdf|docx?)$/i, "")
+  const name = file.getName().replace(/\.(pdf|docx?|csv)$/i, "")
     .replace(/[\[\]:*?\/\\]/g, " ").trim().slice(0, 45) || "Report";
   let sheet = ss.getSheetByName(name);
   if (sheet && sheet.getLastRow() > 1) {
@@ -535,10 +560,12 @@ function marketingResponseRows_(response, label) {
  * reports continue. The report tab, contact import and archive run once every
  * section is saved, through the same checkpointed finalization as before.
  */
-function marketingProcessReport_(file, blobFn, targetFolder, run) {
+function marketingProcessReport_(file, blobFn, targetFolder, run, readTable) {
   const checkCancellation = typeof mosDocumentAssertNotCancelled_ === 'function' ? mosDocumentAssertNotCancelled_ : () => {};
   checkCancellation();
   const outcome = {state: "pending", failed: 0, deferred: false};
+  const scheduled = typeof MOS_DOCUMENT_EXECUTION !== 'undefined' && MOS_DOCUMENT_EXECUTION?.pickupId;
+  let attempted = false;
   const fileId = file.getId();
   if (PropertiesService.getScriptProperties().getProperty("MA_REPORT_" + fileId)) {
     const resumeDigest = marketingFullDigest_(file.getBlob().getBytes());
@@ -554,7 +581,8 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   let job = marketingLoadJob_(fileId);
   if (!job) {
     // An identical report uploaded as a new Drive file reuses the earlier import.
-    const fullDigest = marketingFullDigest_(file.getBlob().getBytes());
+    const originalBlob = file.getBlob();
+    const fullDigest = marketingFullDigest_(originalBlob.getBytes());
     const digest = fullDigest.slice(0, 16);
     const original = marketingContentOriginal_(digest, fileId, fullDigest);
     if (original) {
@@ -573,6 +601,16 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     if (marketingContentInProgress_(digest, fileId)) {
       console.log("Deferred " + file.getName() + ": identical content is still being extracted from another file.");
       outcome.deferred = true;
+      return outcome;
+    }
+    if (readTable) {
+      const records = marketingWithProvenance_(file, readTable(originalBlob.getDataAsString('UTF-8')), new Date().toISOString());
+      marketingWithLock_(() => {
+        marketingAssertOwner_(run);
+        checkCancellation();
+        marketingFinalizeReport_(file, records, targetFolder, fullDigest);
+      });
+      outcome.state = "processed";
       return outcome;
     }
   }
@@ -606,7 +644,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     checkCancellation();
     const section = job.sections[i];
     if (section.done || section.failed || section.nextAt > Date.now()) continue;
-    if (!marketingCanRequest_(run)) { outcome.deferred = true; break; }
+    if ((scheduled && attempted) || !marketingCanRequest_(run)) { outcome.deferred = true; break; }
     const pdf = load();
     if (job.sections[i] !== section) { i = -1; continue; }
     const label = file.getName() + " section " + (i + 1) + "/" + job.sections.length;
@@ -614,7 +652,10 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
     const started = Date.now();
     const provider = marketingExtractionProvider_();
     try {
-      const response = marketingRequestSection_(marketingSectionPayload_(pdf, section), section);
+      const payload = marketingSectionPayload_(pdf, section);
+      if (!marketingCanRequest_(run)) { outcome.deferred = true; break; }
+      attempted = true;
+      const response = marketingRequestSection_(payload, section);
       const code = response.getResponseCode();
       if (code !== 200) {
         const error = new Error(provider.label + " HTTP " + code + " for " + label);
@@ -639,7 +680,15 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
       Math.round((Date.now() - started) / 1000) + " s.");
     marketingWithLock_(() => {
       marketingAssertOwner_(run);
-      marketingStageSection_(job, i, Date.now(), rows);
+      const savedAt = Date.now();
+      marketingStageSection_(job, i, savedAt, rows);
+      if (scheduled) {
+        // Commit the stage before marking this exact execution safe to recover.
+        // No more provider calls or import work may follow in this invocation.
+        SpreadsheetApp.flush();
+        job.savedAt = savedAt;
+        job.savedLease = MOS_DOCUMENT_EXECUTION.leaseId;
+      }
       section.done = true;
       section.provider = provider.label + (provider.model ? " " + provider.model : "");
       section.error = "";
@@ -648,6 +697,7 @@ function marketingProcessReport_(file, blobFn, targetFolder, run) {
   }
   if (job.sections.some(section => section.failed)) { outcome.state = "blocked"; return outcome; }
   if (!job.sections.every(section => section.done)) return outcome;
+  if (scheduled && attempted) { outcome.deferred = true; return outcome; }
   if (Date.now() - run.startedAt > MARKETING_REQUEST_DEADLINE_MS) { outcome.deferred = true; return outcome; }
   marketingWithLock_(() => {
     marketingAssertOwner_(run);

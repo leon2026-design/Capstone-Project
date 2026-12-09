@@ -71,3 +71,67 @@ test('demo workbook preserves leading zeroes and stores spreadsheet formula-like
   assert.match(xml, /r="Q2"><v>25<\/v>/);
   assert.ok(!xml.includes('<f>'));
 });
+
+test('real single-work export requires verified inputs and preserves the exact claimed share', () => {
+  const row = runInNewContext(src + '\nmosMlcRegistrationRow_');
+  const draft = {reviewed:true, title:'New release', first:'Example', last:'Writer',
+    writerIpi:'00123456789', publisher:'Example publishing', publisherIpi:'00987654321',
+    role:'CA', share:'17.25', track:'', artist:'', iswc:'', isrc:''};
+  const result = row(draft);
+  assert.equal(result[0], draft.title);
+  assert.equal(result[8], draft.writerIpi);
+  assert.equal(result[12], draft.publisherIpi);
+  assert.equal(result[16], 17.25);
+  for (const invalid of [{reviewed:false},{publisherIpi:''},{share:'101'},{track:'Missing artist'},{role:'PA'}]) {
+    assert.throws(() => row({...draft, ...invalid}));
+  }
+});
+
+const reviewImport = runInNewContext(src + '\nmosMlcReviewImport_');
+const importHeaders = ['Work Title', 'Work ID', 'Writer Last Name', 'Writer IPI', 'Writer Role Code',
+  'Publisher', 'Publisher IPI', 'Collection Share', 'MLC Song Code', 'Recording Title', 'Recording Artist'];
+function importRows(...records) {
+  return [importHeaders, ...records].map((values, i) => ({
+    number: i + 1,
+    cells: Object.fromEntries(values.map((value, j) =>
+      [String.fromCharCode(65 + j), typeof value === 'string' ? {value} : value]))
+  }));
+}
+const song = ['First Song', 'W1', 'Writer', '00123456789', 'CA', 'Publisher', '00987654321', '25'];
+
+test('MLC bulk review preserves leading zeros, percentage cells and grouped writers', () => {
+  const result = reviewImport('Works', importRows(
+    [...song.slice(0, 7), {value: '0.15', percentage: true}],
+    ['', 'W1', 'Co-writer', '00888888888', 'C'],
+    ['Second Song', 'W2', ...song.slice(2, 7), '17.25%']
+  ));
+  assert.equal(result.ready, true);
+  assert.equal(result.works.length, 2);
+  assert.equal(result.exportRows.length, 3);
+  assert.equal(result.exportRows[0][8], '00123456789');
+  assert.equal(result.exportRows[0][12], '00987654321');
+  assert.equal(result.exportRows[0][16], 15);
+  assert.equal(result.exportRows[1][0], '');
+  assert.equal(result.exportRows[2][16], 17.25);
+});
+
+test('MLC bulk review flags invalid rows before export', () => {
+  const result = reviewImport('Works', importRows(
+    [...song.slice(0, 6), '', '101', '', 'Missing artist'],
+    ['Second Song', 'W2', ...song.slice(2), 'ALREADY-REGISTERED'],
+    [{value: 'Formula title', formula: true}, 'W3', ...song.slice(2)],
+    ['First Song', 'W4', ...song.slice(2)]
+  ));
+  assert.equal(result.ready, false);
+  assert.equal(result.exportRows.length, 0);
+  assert.match(result.works[0].issues.join(' '), /Row 2:.*collection share.*both recording title and artist/);
+  assert.match(result.works[1].issues.join(' '), /Existing work/);
+  assert.match(result.works[2].issues.join(' '), /formulas/);
+  assert.match(result.works[3].issues.join(' '), /repeated work title/);
+});
+
+test('MLC bulk review rejects missing headers, empty lists, and oversized batches', () => {
+  assert.throws(() => reviewImport('Works', importRows().map(row => ({...row, cells: {}}))), /Missing columns/);
+  assert.throws(() => reviewImport('Works', importRows()), /at least one work/);
+  assert.throws(() => reviewImport('Works', importRows(...Array(301).fill(song))), /at most 300/);
+});

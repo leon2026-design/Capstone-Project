@@ -59,7 +59,7 @@ function integration() {
       assert.ok(['INPUT', 'OUTPUT'].includes(id));
       return id === 'INPUT' ? input : output;
     },
-    getFileById: id => ({
+    getFileById: id => Object.assign({
       getAs: type => {
         assert.equal(type, 'application/pdf');
         return files.find(file => file.getId() === id.replace('TEMP_', '')).getBlob();
@@ -67,7 +67,7 @@ function integration() {
       setTrashed: value => { assert.equal(value, true); trashed.push(id); },
       isTrashed: () => files.find(file => file.getId() === id).folder === 'TRASH',
       getParents: () => iterator([{getId: () => files.find(file => file.getId() === id).folder}])
-    })
+    }, files.find(file => file.getId() === id))
   };
   t.context.Drive = {Files: {copy: (metadata, id, options) => {
     assert.equal(metadata.mimeType, 'application/vnd.google-apps.document');
@@ -184,13 +184,14 @@ test('one entry point completes mixed report ingestion, identity review, output,
 
 test('Word conversion uses the same parser/importer and retains original source and report fields', () => {
   const t = integration();
+  t.context.MOS_DOCUMENT_EXECUTION = {pickupId: 'WORD'};
   t.upload('WORD', [{
     Name: 'Word DJ', Email: 'word@example.test', 'Favorite Remix': 'Dub',
     Downloads: '1', Listens: '4', 'Territory Detail': 'Reported region', Rating: 0,
     Comments: 'Supporting this', 'Campaign / Release': 'Word Release'
   }], 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'new-report.docx');
-  const result = t.context.runMarketingAgent();
-  assert.equal(result.processed, 1);
+  assert.equal(t.context.runMarketingAgent().pending, 1);
+  assert.equal(t.context.runMarketingAgent().processed, 1);
   assert.deepEqual(t.conversions, ['WORD']);
   assert.deepEqual(t.trashed, ['TEMP_WORD']);
   assert.deepEqual(t.calls, ['WORD']);
@@ -202,6 +203,38 @@ test('Word conversion uses the same parser/importer and retains original source 
   assert.equal(row.Rating, '0');
   assert.match(row['Engagement Status'], /Confirmed download\nConfirmed listen/);
   assert.equal(row['Suggested Follow-Up'], 'THANK_YOU_DOWNLOAD');
+});
+
+test('scheduled CSV imports campaign rows without model calls and skips a renamed identical copy', () => {
+  const t = integration();
+  const csv = '\uFEFFName,Email,Campaign Name,Rating,Comments\r\nCSV DJ,csv@example.test,Release,4,"Great, thanks!"';
+  let reads = 0;
+  t.context.Utilities.parseCsv = value => {
+    reads++;
+    assert.equal(value, csv.slice(1));
+    return [['Name','Email','Campaign Name','Rating','Comments'],['CSV DJ','csv@example.test','Release','4','Great, thanks!']];
+  };
+  const uploadCsv = (id, name) => {
+    const file = t.upload(id, [], 'text/csv', name);
+    file.getBlob = () => ({getBytes: () => Buffer.from(csv), getDataAsString: () => csv});
+    t.context.MOS_DOCUMENT_EXECUTION = {pickupId: id};
+    return file;
+  };
+  const file = uploadCsv('CSV', 'campaign.csv');
+  assert.equal(t.context.runMarketingAgent().processed, 1);
+  assert.equal(file.folder, 'OUTPUT');
+  assert.equal(t.master.getLastRow(), 2);
+  assert.equal(t.actionable()[0]['Source Report'], 'https://drive.google.com/file/d/CSV/view');
+  assert.equal(t.actionable()[0].Rating, '4');
+  assert.equal(t.history()[0].reportId, 'file:CSV');
+  assert.equal(t.books.SOURCE.sheets[0].getName(), 'campaign');
+  const duplicate = uploadCsv('COPY', 'copy.csv');
+  assert.equal(t.context.runMarketingAgent().processed, 1);
+  assert.equal(duplicate.folder, 'OUTPUT');
+  assert.equal(JSON.parse(t.properties.MA_REPORT_COPY).duplicateOf, 'CSV');
+  assert.equal(t.history().length, 1);
+  assert.equal(reads, 1);
+  assert.deepEqual(t.calls, []);
 });
 
 test('verified X, YouTube and Facebook profiles appear in actionable contacts without changing campaign history', () => {
@@ -632,7 +665,7 @@ test('an execution killed mid-report keeps saved sections; its stale lease expir
 
   t.clock.now += 5 * 60 * 1000;
   assert.equal(t.context.runMarketingAgent().skipped, true);
-  t.clock.now += 3 * 60 * 1000;
+  t.clock.now += 28 * 60 * 1000;
   assert.equal(t.context.runMarketingAgent().processed, 1);
   assert.deepEqual(scopes, ['1', '4', '7', '7']);
   assert.deepEqual(djNames(t), ['DJ 1', 'DJ 4', 'DJ 7']);
@@ -647,7 +680,7 @@ test('a run whose lease was reclaimed cannot save a late Gemini result', () => {
     if (scope === '4' && !reclaiming) {
       // This request outlives the lease; a later timer reclaims it and completes the report.
       reclaiming = true;
-      t.clock.now += 8 * 60 * 1000;
+      t.clock.now += 33 * 60 * 1000;
       takeover = t.context.runMarketingAgent();
       return [200, [sectionRecord('4 late')]];
     }

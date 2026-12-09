@@ -1,10 +1,10 @@
 'use strict';
 (function () {
   const declarations = [
-    ['generativeAiAudioDeclaration', 'Does this recording contain generative AI audio?'],
-    ['independentLabelDeclaration', 'Is this an independent label release?'],
-    ['christmasHanukkahDeclaration', 'Is this a Christmas / Hanukkah recording?'],
-    ['canadianContentDeclaration', 'Does this meet Canadian content requirements?']
+    ['generativeAiAudioDeclaration', 'Does this recording contain generative AI audio?', 'no'],
+    ['independentLabelDeclaration', 'Is this an independent label release?', 'yes'],
+    ['christmasHanukkahDeclaration', 'Is this a Christmas / Hanukkah recording?', 'no'],
+    ['canadianContentDeclaration', 'Does this meet Canadian content requirements?', 'no']
   ];
   const labels = [
     ['submitterName', 'Submitter name', true], ['email', 'Submitter email', true],
@@ -21,6 +21,8 @@
   let common = {}, form, panel, message, frame, prepare, missingIsrc, approvals;
   let livePanel, liveConfirm, liveButton, nativeButton, inspected = [];
   const dates = new Map();
+  const staged = new Map();
+  let queue, queueRows, queueSend, queueStatus, queueBusy = false;
   const profileKey = 'mos.mediabase.submitter-profile.v1';
   const commonFields = ['submitterName', 'email', 'company', 'phone', 'reviewerName'];
   let savedProfile = null;
@@ -31,7 +33,13 @@
     const status = document.getElementById('submitter-profile-status');
     const fields = [...commonFields, 'label'].map(name => setup.elements.namedItem(name));
     try {
-      const stored = JSON.parse(localStorage.getItem(profileKey));
+      const params=new URLSearchParams(location.hash.split('?')[1]||'');
+      const incoming=location.hash.startsWith('#from-console?') && params.get('submitter');
+      const stored=JSON.parse(incoming || localStorage.getItem(profileKey));
+      if(incoming){
+        params.delete('submitter');
+        history.replaceState(null,'','#from-console?'+params);
+      }
       if (stored && typeof stored === 'object') {
         savedProfile = {};
         for (const input of fields) {
@@ -92,6 +100,8 @@
 
   function selectionChanged(next) {
     dates.clear();
+    staged.clear();
+    renderQueue();
     inspected = [];
     files = new Map(next.map(item => [item.relativePath, item.file]));
     active = null;
@@ -103,6 +113,11 @@
   function refreshControls() {
     if (!config) return;
     const busy = config.isBusy();
+    if (queueSend) queueSend.disabled = busy || queueBusy ||
+      !Array.from(staged.values()).some(item => item.selected && !item.outcome);
+    if (queueRows) for (const control of queueRows.querySelectorAll('input, button')) {
+      control.disabled = busy || queueBusy;
+    }
 
     for (const button of document.querySelectorAll('[data-review-audio]')) {
       button.disabled = busy;
@@ -299,7 +314,7 @@
 
     if (inspected.length > 1) {
       const group = add(form, 'details');
-      add(group, 'summary', 'Apply release date to album tracks');
+      add(group, 'summary', 'Apply release date to selected tracks');
       const members = inspected.filter(item => item.result?.status === 'PASSED').map(item => {
         const label = add(group, 'label');
         const check = add(label, 'input');
@@ -308,20 +323,36 @@
         label.append(document.createTextNode(item.relativePath));
         return {check, item};
       });
+      const all = add(group, 'button', 'Select all tracks');
+      all.type = 'button';
+      all.onclick = () => { for (const {check} of members) check.checked = true; };
       const apply = add(group, 'button', 'Apply date to checked tracks');
       apply.type = 'button';
       apply.onclick = () => {
         const input = get('officialReleaseDate');
-        if (!input.reportValidity()) return;
+        if (!input.value || !input.reportValidity()) {
+          message.textContent = 'Choose an official release date first.';
+          return;
+        }
         const selected = members.filter(member => member.check.checked);
-        for (const {item} of selected) dates.set(item.relativePath, input.value);
-        message.textContent = 'Release date applied to ' + selected.length + ' tracks. Review each recording before preparing its form.';
+        let removed = 0;
+        for (const {item} of selected) {
+          dates.set(item.relativePath, input.value);
+          const entry = staged.get(item.relativePath);
+          if (entry && !entry.outcome && entry.date !== input.value) {
+            staged.delete(item.relativePath);
+            removed++;
+          }
+        }
+        renderQueue();
+        message.textContent = 'Release date applied to ' + selected.length + ' tracks.' +
+          (removed ? ' Review and stage the ' + removed + ' changed tracks again before sending.' : '');
       };
     }
     const choices = add(form, 'fieldset');
-    add(choices, 'legend', 'Recording declarations — choose explicitly');
+    add(choices, 'legend', 'Recording declarations — review for this track');
 
-    for (const [name, text] of declarations) {
+    for (const [name, text, defaultValue] of declarations) {
       const label = add(choices, 'label', text);
       const select = add(label, 'select');
       select.name = name;
@@ -330,6 +361,7 @@
         const option = add(select, 'option', text);
         option.value = value;
       }
+      select.value = defaultValue;
     }
 
     approvals = add(form, 'fieldset');
@@ -344,6 +376,12 @@
     const release = add(form, 'button', 'Continue to live Mediabase submission');
     release.type = 'button';
     release.addEventListener('click', () => prepareForm(true));
+    const submit = add(form, 'button', 'Submit to Mediabase');
+    submit.type = 'button';
+    submit.addEventListener('click', () => prepareForm(true, true));
+    const stage = add(form, 'button', 'Stage for submission');
+    stage.type = 'button';
+    stage.addEventListener('click', () => prepareForm(false, false, true));
     prepare = add(form, 'button', 'Preview locally');
     prepare.type = 'button';
     prepare.id = 'prepare-form';
@@ -391,6 +429,11 @@
     nativeButton.addEventListener('click', () => openLivePreview(true));
 
     form.addEventListener('input', event => {
+      const entry = staged.get(row.relativePath);
+      if (entry && !entry.outcome) {
+        staged.delete(row.relativePath);
+        renderQueue();
+      }
       if (event.target.name === 'officialReleaseDate') dates.set(row.relativePath, event.target.value);
       resetPreview();
       if (!['confirmMetadata', 'confirmAudio', 'confirmMissingIsrc'].includes(event.target.name)) {
@@ -442,7 +485,7 @@
     };
   }
 
-  async function prepareForm(liveRelease = false) {
+  async function prepareForm(liveRelease = false, submitNow = false, stage = false) {
     if (config.isBusy() || active?.result?.status !== 'PASSED' ||
         !form.reportValidity()) return;
 
@@ -460,7 +503,9 @@
     const [year, month, day] = fields.officialReleaseDate.split('-');
     fields.officialReleaseDate = month + '/' + day + '/' + year;
 
-    if (liveRelease && !window.confirm(`Open the official Mediabase submission form with “${file.name}” and these reviewed details? Select Submit on Mediabase to send the release.`)) return;
+    if (liveRelease && !window.confirm(submitNow
+      ? `Send “${file.name}” and these reviewed details to Mediabase now?`
+      : `Open the official Mediabase submission form with “${file.name}” and these reviewed details? Select Submit on Mediabase to send the release.`)) return;
     const review = {
       fields,
       reviewerName: get('reviewerName').value.trim(),
@@ -538,7 +583,7 @@
           'Content-Type': 'application/json',
           'X-Intake-Token': config.token
         },
-        body: JSON.stringify({ previewId: result.previewId, observed })
+        body: JSON.stringify({ previewId: result.previewId, observed, stage })
       });
 
       const check = await verification.json();
@@ -553,11 +598,18 @@
       document.getElementById('prepared-heading').hidden = false;
       message.textContent =
         'Local form filled and independently checked, including the attached audio hash. Nothing submitted. Audio tags are unchanged; production readiness is not approved.';
+      if (stage) {
+        if (check.staged !== true) throw Error('The recording could not be staged. Prepare it again.');
+        staged.set(active.relativePath, { file, previewId: result.previewId,
+          title: fields.title, version: fields.version, date: get('officialReleaseDate').value, selected: true });
+        renderQueue();
+        message.textContent = 'Recording staged for submission.';
+      }
       document.getElementById('form-workflow-title').focus();
       window.scrollTo({ top: 0, behavior: 'instant' });
       if (liveRelease) {
         config.setBusy(false);
-        await openLivePreview(true, true);
+        await openLivePreview(true, true, submitNow);
       }
     } catch (error) {
       resetPreview();
@@ -567,7 +619,7 @@
     }
   }
 
-  async function openLivePreview(nativeLayout, liveRelease = false) {
+  async function openLivePreview(nativeLayout, liveRelease = false, submitNow = false) {
     if (config.isBusy() || !prepared || (!liveRelease && !liveConfirm.checked)) return;
     const snapshot = prepared;
     const file = files.get(active?.relativePath);
@@ -582,16 +634,26 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', 'X-Intake-Token': config.token,
           'X-Live-Preview-Id': snapshot.previewId, 'X-Confirm-Audio-Preview': 'true',
-          'X-Confirm-Live-Release': String(liveRelease), 'X-Mediabase-Layout': nativeLayout ? 'original' : 'preview' },
+          'X-Confirm-Live-Release': String(liveRelease), 'X-Confirm-Submit-Now': String(submitNow),
+          'X-Mediabase-Layout': nativeLayout ? 'original' : 'preview' },
         body: file
       });
       const result = await response.json();
-      if (!response.ok || result.status !== (liveRelease ? 'LIVE_FORM_READY_FOR_OPERATOR' : 'LIVE_AUDIO_PREVIEW_VERIFIED') || result.audioHashVerified !== true) {
+      const expectedStatus = submitNow ? 'LIVE_SUBMISSION_OUTCOME_UNKNOWN' :
+        liveRelease ? 'LIVE_FORM_READY_FOR_OPERATOR' : 'LIVE_AUDIO_PREVIEW_VERIFIED';
+      if (!response.ok || result.status !== expectedStatus || result.audioHashVerified !== true) {
+        if (result.error === 'LIVE_SUBMISSION_ALREADY_ATTEMPTED') {
+          throw Error('This recording has a prior submission attempt. Check Submission history and the Mediabase confirmation.');
+        }
         throw Error(result.error === 'LIVE_PREVIEW_DISABLED'
           ? 'Live preview is off. Restart the server with MEDIABASE_LIVE_FORM_PREVIEW=true npm run audio:intake.'
           : 'Live preview stopped: ' + (result.error || 'LIVE_PREVIEW_FAILED'));
       }
       if (nativeLayout && result.layout !== 'original') throw Error('Restart MOS Audio Intake to use the original Mediabase layout.');
+      if (submitNow) {
+        message.textContent = 'Submission attempted. Check the confirmation in the Mediabase window and record the outcome in Submission history.';
+        return;
+      }
       if (liveRelease) {
         message.textContent = 'Live form opened with the verified recording. Check the fields and click Submit on Mediabase. Check its confirmation before trying again.';
         return;
@@ -600,16 +662,96 @@
       message.textContent = 'Actual Mediabase form opened. Verified ' + result.textFieldsChecked +
         ' text fields, ' + result.radioGroupsChecked + ' declarations and options, and the attached audio file. No file was sent to Mediabase.';
     } catch (error) {
-      message.textContent = error.message || 'Live preview could not open.';
+      message.textContent = submitNow && error instanceof TypeError
+        ? 'Connection lost. Check the Mediabase window and Submission history before trying again.'
+        : error.message || 'Live preview could not open.';
     } finally {
       liveConfirm.checked = false;
       config.setBusy(false);
     }
   }
 
+  function renderQueue() {
+    if (!queue) return;
+    queue.hidden = staged.size === 0;
+    queueRows.replaceChildren();
+    for (const [path, item] of staged) {
+      const row = add(queueRows, 'li');
+      const label = add(row, 'label');
+      if (!item.outcome) {
+        const select = add(label, 'input');
+        select.type = 'checkbox';
+        select.checked = item.selected;
+        select.onchange = () => { item.selected = select.checked; refreshControls(); };
+      }
+      label.append(document.createTextNode([item.title, item.version, path, item.date, item.outcome].filter(Boolean).join(' · ')));
+      if (!item.outcome) {
+        const remove = add(row, 'button', 'Remove');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Remove ' + path);
+        remove.onclick = () => { staged.delete(path); renderQueue(); };
+      }
+    }
+    refreshControls();
+  }
+
+  async function submitQueue() {
+    if (queueBusy || config.isBusy()) return;
+    const selected = [...staged.values()].filter(item => item.selected && !item.outcome);
+    if (!selected.length || !window.confirm('Send the ' + selected.length +
+      ' selected recordings to Mediabase? Close any Mediabase review window before continuing.')) return;
+    queueBusy = true;
+    config.setBusy(true);
+    try {
+      for (const [index, item] of selected.entries()) {
+        queueStatus.textContent = 'Processing ' + (index + 1) + ' of ' + selected.length + ' · ' + item.file.name;
+        try {
+          const response = await fetch('/api/live-release', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream', 'X-Intake-Token': config.token,
+              'X-Live-Preview-Id': item.previewId, 'X-Confirm-Audio-Preview': 'true',
+              'X-Confirm-Live-Release': 'true', 'X-Confirm-Submit-Now': 'true',
+              'X-Submit-Staged': 'true', 'X-Mediabase-Layout': 'original' },
+            body: item.file
+          });
+          const result = await response.json();
+          if (response.ok && result.status === 'LIVE_SUBMISSION_OUTCOME_UNKNOWN') {
+            item.outcome = 'Awaiting confirmation email';
+          } else if (result.error === 'LIVE_SUBMISSION_ALREADY_ATTEMPTED') {
+            item.outcome = 'Prior attempt · check Submission history';
+          } else if (result.error === 'VERIFIED_LOCAL_PREVIEW_REQUIRED') {
+            item.outcome = 'Staging expired · review and stage again';
+          } else {
+            item.outcome = 'Could not submit · ' + (result.error || 'check Submission history');
+          }
+        } catch {
+          item.outcome = 'Outcome unclear · check Submission history and email';
+        }
+        renderQueue();
+      }
+      queueStatus.textContent = 'Queue finished. Use the Mediabase confirmation emails to resolve pending attempts in Submission history.';
+    } finally {
+      queueBusy = false;
+      config.setBusy(false);
+      renderQueue();
+    }
+  }
+
   function connect(options) {
     config = options;
     panel = document.getElementById('form-workflow');
+    queue = document.createElement('section');
+    queue.className = 'notice';
+    queue.hidden = true;
+    panel.before(queue);
+    add(queue, 'h2', 'Staged submissions');
+    add(queue, 'p', 'Staged recordings stay in this browser session for up to an hour. Keep this page open while sending.');
+    queueRows = add(queue, 'ul');
+    queueSend = add(queue, 'button', 'Submit selected recordings');
+    queueSend.type = 'button';
+    queueSend.onclick = submitQueue;
+    queueStatus = add(queue, 'p');
+    queueStatus.setAttribute('role', 'status');
     connectSubmitterProfile();
     document.body.dataset.screen = 'intake';
     document.getElementById('mos-audio-nav').addEventListener('click', () => {

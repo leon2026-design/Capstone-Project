@@ -1,0 +1,263 @@
+<style>
+  #registration-form, #mlc-import-form { display: grid; gap: 18px; margin-top: 20px }
+  #registration-form fieldset { min-width: 0; margin: 0; padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: 6px }
+  #registration-form legend { padding: 0 6px; font-weight: 600 }
+  .mlc-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px }
+  .mlc-fields .mlc-ipi { display: grid; gap: 8px }
+  .mlc-fields label { display: grid; align-content: start; gap: 6px; min-width: 0 }
+  .mlc-fields input, .mlc-fields select {
+    box-sizing: border-box; width: 100%; min-width: 0; min-height: 38px; padding: 8px 10px;
+    border: 1px solid var(--edge); border-radius: 4px; background: var(--paper); color: var(--ink); font: inherit;
+  }
+  .mlc-confirmation { display: flex; align-items: flex-start; gap: 8px; line-height: 1.5 }
+  .mlc-confirmation input { margin: 3px 0 0; accent-color: var(--primary) }
+  #registration-form p { margin: 0 }
+  #registration-status:empty { display: none }
+  #mlc-import-form p { margin: 0 }
+  #mlc-import-results td { vertical-align: top; overflow-wrap: anywhere }
+  @media (max-width: 740px) {
+    .mlc-fields { grid-template-columns: minmax(0, 1fr) }
+  }
+</style>
+<section id="mlc" hidden>
+  <header class="row">
+    <h1 tabindex="-1">MLC Works</h1>
+    <a href="https://portal.themlc.com/search#work" target="_blank" rel="noopener">Public MLC Work Search ↗</a>
+  </header>
+
+  <div class="panel">
+    <div class="actions" role="group" aria-label="MLC workflow">
+      <button id="new-work-mode" aria-pressed="true" class="primary">Prepare new registrations</button>
+      <button id="existing-work-mode" aria-pressed="false">Review existing works</button>
+    </div>
+    <p id="mlc-workflow-help"></p>
+    <div class="actions">
+      <a href="https://www.bmi.com/about/songview" target="_blank" rel="noopener noreferrer">Open BMI Songview</a>
+      <a id="mlc-claim-guide" href="https://help.themlc.com/en/support/what-is-the-claiming-tool" target="_blank" rel="noopener noreferrer" hidden>Open MLC Claiming Tool guide</a>
+    </div>
+    <p class="help">Use BMI Songview to verify the credited writer and publisher.</p>
+  </div>
+  <details class="panel" id="mlc-import-panel">
+    <summary>Import a list of works from Excel</summary>
+    <form id="mlc-import-form">
+      <p>Use the Works tab, or the first worksheet, with headers in row 1. MOS checks up to 300 rows at a time.</p>
+      <details>
+        <summary>Excel columns</summary>
+        <p>Include Work Title, Writer Last Name, Writer Role Code, Publisher, Publisher IPI, and Collection Share. Enter shares as percentages, such as 15% or 15. Use text cells for IPIs to preserve leading zeroes.</p>
+        <p>Optional columns include Writer First Name, Writer IPI, ISWC, MLC Song Code, Recording Title, Recording Artist, and ISRC. For co-writers, use one row per writer with the same Work ID. Leave publishing fields empty for writers whose shares you do not control.</p>
+      </details>
+      <div class="mlc-fields">
+        <label>Excel list of works <input id="mlc-import-source" type="file" accept=".xlsx" required></label>
+      </div>
+      <div><button id="mlc-import-check" type="button" class="primary">Check workbook</button></div>
+      <p id="mlc-import-status" role="status"></p>
+      <div id="mlc-import-results" class="tablewrap" hidden>
+        <table>
+          <thead><tr><th scope="col">Excel rows</th><th scope="col">Work and writers</th><th scope="col">Publishing</th><th scope="col">Validation</th></tr></thead>
+          <tbody id="mlc-import-rows"></tbody>
+        </table>
+      </div>
+      <div id="mlc-import-export" hidden>
+        <div class="mlc-fields">
+          <label>Original MLCBulkWork_V1.2.xlsx <input id="mlc-import-template" type="file" accept=".xlsx"></label>
+        </div>
+        <p><label class="mlc-confirmation"><input id="mlc-import-reviewed" type="checkbox"><span>I checked these works in The MLC for existing registrations and verified the credits, publisher IPIs, and collection shares.</span></label></p>
+        <div class="actions">
+          <button id="mlc-import-download" type="submit">Download MLC workbook</button>
+          <a id="mlc-import-portal" href="https://portal.themlc.com/" target="_blank" rel="noopener" hidden>Open Member Hub ↗</a>
+        </div>
+        <p id="mlc-import-download-status" role="status"></p>
+      </div>
+    </form>
+  </details>
+  <details class="panel" id="registration-panel">
+    <summary>Prepare a real single-writer registration</summary>
+    <form id="registration-form">
+      <fieldset>
+        <legend>Work</legend>
+        <div class="mlc-fields">
+          <label>Work title <input name="title" required maxlength="250"></label>
+          <label>ISWC (if assigned) <input name="iswc"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Writer</legend>
+        <div class="mlc-fields">
+          <label>First name <input name="first"></label>
+          <label>Last name <input name="last" required></label>
+          <label>Writer IPI <input name="writerIpi" inputmode="numeric" pattern="[0-9]{9,11}"></label>
+          <label>Writer role <select name="role" required><option value="">Choose role</option><option value="CA">Composer/Author</option><option value="C">Composer</option><option value="A">Author</option><option value="AR">Arranger</option><option value="AD">Adaptor</option><option value="SR">Sub arranger</option><option value="SA">Sub author</option><option value="TR">Translator</option></select></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Publishing</legend>
+        <div class="mlc-fields">
+          <label>Publisher <input name="publisher" required></label>
+          <div class="mlc-ipi">
+            <label>Verified publisher IPI <input name="publisherIpi" required inputmode="numeric" pattern="[0-9]{9,11}"></label>
+
+          </div>
+          <label>Collection share (%) <input name="share" type="number" min="0.01" max="100" step="0.01" value="100" required></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Recording (optional)</legend>
+        <div class="mlc-fields">
+          <label>Recording title <input name="track"></label>
+          <label>Recording artist <input name="artist"></label>
+          <label>Recording ISRC <input name="isrc"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>MLC template</legend>
+        <div class="mlc-fields">
+          <label>Original MLCBulkWork_V1.2.xlsx <input name="template" type="file" accept=".xlsx" required></label>
+        </div>
+      </fieldset>
+      <label class="mlc-confirmation"><input name="reviewed" type="checkbox" required><span>I checked The MLC for an existing work, confirmed this is a new single-writer registration, and verified the credits, publisher IPI and collection share for this work.</span></label>
+      <div><button class="primary" type="submit">Download registration workbook</button></div>
+      <p role="status" id="registration-status"></p>
+    </form>
+  </details>
+</section>
+<script>
+const mlc = (() => {
+  const labels = {NEW_CONFIRMED: 'New confirmed', EXISTING: 'Existing', AMBIGUOUS: 'Ambiguous', LOOKUP_ERROR: 'Search unavailable'};
+  let pending = false, exportCount = 0, currentData, existing = false;
+  const normalize = value => value.normalize('NFKC').trim().toLowerCase();
+
+  function workflow() {
+    for (const [id, active] of [['new-work-mode', !existing], ['existing-work-mode', existing]]) {
+      el(id).setAttribute('aria-pressed', String(active));
+      el(id).classList.toggle('primary', active);
+    }
+    el('registration-panel').hidden = existing;
+    el('mlc-import-panel').hidden = existing;
+    el('mlc-claim-guide').hidden = !existing;
+    el('mlc-workflow-help').textContent = existing
+      ? 'Search The MLC by title or writer. Compare the listed writers, and review the collection shares in Member Hub.'
+      : 'Search The MLC by title or writer for an existing registration, then verify the credits before downloading a workbook.';
+  }
+  function saveWorkbook(file) {
+    const bytes = Uint8Array.from(atob(file.base64), value => value.charCodeAt(0));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([bytes], {type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  }
+
+  async function encodeWorkbook(file, maxBytes, message) {
+    if (!file || !/\.xlsx$/i.test(file.name) || !file.size || file.size > maxBytes) throw Error(message);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let content = '';
+    for (let offset = 0; offset < bytes.length; offset += 16384) {
+      content += String.fromCharCode(...bytes.subarray(offset, offset + 16384));
+    }
+    return btoa(content);
+  }
+
+  const sourceInput = el('mlc-import-source');
+  const importStatus = el('mlc-import-status');
+  const importDownloadStatus = el('mlc-import-download-status');
+  const checkButton = el('mlc-import-check');
+  const downloadButton = el('mlc-import-download');
+  const importConfirmed = el('mlc-import-reviewed');
+  let checkedImport = '';
+
+  function resetImport() {
+    checkedImport = '';
+    importConfirmed.checked = false;
+    importStatus.textContent = '';
+    importDownloadStatus.textContent = '';
+    el('mlc-import-rows').replaceChildren();
+    el('mlc-import-results').hidden = true;
+    el('mlc-import-export').hidden = true;
+    el('mlc-import-portal').hidden = true;
+  }
+
+  sourceInput.addEventListener('change', resetImport);
+  checkButton.onclick = async () => {
+    if (checkButton.disabled) return;
+    resetImport();
+    sourceInput.disabled = checkButton.disabled = true;
+    importStatus.textContent = 'Checking workbook…';
+    try {
+      const payload = await encodeWorkbook(sourceInput.files[0], 1024 * 1024, 'Choose an Excel .xlsx list up to 1 MB.');
+      const batch = await rpc(server => server.mosMlcInspectImport(payload));
+      for (const work of batch.works) {
+        const row = document.createElement('tr');
+        for (const value of [work.sourceRows.join(', '), [work.title || 'Missing title', ...work.writerNames].join(' · '),
+          work.publishers.map(publisher => [publisher.name, publisher.ipi, publisher.share ? publisher.share + '%' : ''].filter(Boolean).join(' · ')).join(' / '),
+          work.issues.join(' ') || 'Ready for review']) {
+          row.insertCell().textContent = value;
+        }
+        el('mlc-import-rows').append(row);
+      }
+      el('mlc-import-results').hidden = false;
+      const ready = batch.works.filter(work => !work.issues.length).length;
+      importStatus.textContent = batch.sheet + ' · ' + batch.rowCount + ' Excel rows · ' + ready + ' of ' + batch.works.length +
+        ' works passed the format checks. ' + (batch.ready ? 'Verify the batch to download.' : 'Fix the flagged rows in Excel and reselect the workbook.');
+      if (batch.ready) {
+        checkedImport = payload;
+        el('mlc-import-export').hidden = false;
+      }
+    } catch (error) {
+      importStatus.textContent = error.message || 'Could not check the Excel workbook.';
+    } finally {
+      sourceInput.disabled = checkButton.disabled = false;
+    }
+  };
+
+  el('mlc-import-form').onsubmit = async event => {
+    event.preventDefault();
+    if (downloadButton.disabled || !checkedImport) return;
+    if (!importConfirmed.checked) {
+      importDownloadStatus.textContent = 'Check the confirmation box after verifying every work in the batch.';
+      importConfirmed.focus();
+      return;
+    }
+    el('mlc-import-portal').hidden = true;
+    sourceInput.disabled = checkButton.disabled = downloadButton.disabled = true;
+    importDownloadStatus.textContent = 'Preparing workbook…';
+    try {
+      const template = await encodeWorkbook(el('mlc-import-template').files[0], 150000, 'Choose the original MLCBulkWork_V1.2.xlsx template.');
+      saveWorkbook(await rpc(server => server.mosMlcDownloadImport(checkedImport, template, true)));
+      importDownloadStatus.textContent = 'Workbook downloaded. In Member Hub, go to Works Registration → Bulk Registration Tool to upload it.';
+      el('mlc-import-portal').hidden = false;
+    } catch (error) {
+      importDownloadStatus.textContent = error.message || 'Could not prepare the workbook.';
+    } finally {
+      sourceInput.disabled = checkButton.disabled = downloadButton.disabled = false;
+    }
+  };
+
+  const credits = el('registration-form').elements;
+  let defaults;
+  credits.publisher.oninput=()=>{credits.publisherIpi.value=defaults && normalize(credits.publisher.value)===normalize(defaults.publisher)?defaults.publisherIpi:'';};
+  el('registration-form').onsubmit = async event => {
+    event.preventDefault();
+    const form = event.currentTarget, button = form.querySelector('button[type=submit]');
+    if (button.disabled) return;
+    const draft = Object.fromEntries(new FormData(form));
+    const template = draft.template;
+    delete draft.template;
+    draft.reviewed = form.elements.reviewed.checked;
+    button.disabled = true;
+    const status = el('registration-status');
+    status.textContent = 'Preparing workbook…';
+    try {
+      const templateData = await encodeWorkbook(template, 150000, 'Choose the unedited MLC template.');
+      saveWorkbook(await rpc(server => server.mosMlcDownloadRegistration(draft, templateData)));
+      status.textContent = 'Workbook downloaded. Review it before uploading in Member Hub.';
+    } catch (error) {
+      status.textContent = error.message || 'Could not prepare the workbook.';
+    } finally { button.disabled = false; }
+  };
+
+  el('new-work-mode').onclick = () => { existing = false; workflow(); };
+  el('existing-work-mode').onclick = () => { existing = true; workflow(); };
+  workflow();
+  return {read:()=>{}, applyDefaults:p=>{defaults=p; for(const k of ['first','last','writerIpi','publisher','publisherIpi','share']) credits[k].value=p[k];}};
+})();
+</script>

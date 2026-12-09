@@ -91,7 +91,7 @@ function mosMlcReadData_() {
   return {sheetUrl: book.getUrl(), rows};
 }
 
-function mosMlcReviewWorks_(rows) {
+function mosMlcReviewWorks_(rows, realWork = false) {
   const works = rows.Works;
   if (new Set(works.map(row => row[0])).size !== works.length) throw Error('MLC_DUPLICATE_WORK_ID');
   const knownIds = new Set(works.map(row => row[0]));
@@ -110,7 +110,7 @@ function mosMlcReviewWorks_(rows) {
     const recordings = recordingRows.filter(row => row[0] === id && row.slice(1).some(Boolean));
     const primary = recordings.filter(row => row[5] === 'YES');
     const issues = [];
-    if (!/^Fictional\b/i.test(title)) issues.push('Use a fictional work title in MOS DEV.');
+    if (!realWork && !/^Fictional\b/i.test(title)) issues.push('Use a fictional work title in MOS DEV.');
     if (id.length > 20) issues.push('Member song IDs can be at most 20 characters.');
     if (lookup === 'EXISTING') issues.push(songCode ? 'Existing work. Review the claim separately.' : 'Existing work needs its MLC Song Code.');
     else if (lookup !== 'NEW_CONFIRMED') issues.push('Resolve the lookup before creating a new-work row.');
@@ -119,7 +119,7 @@ function mosMlcReviewWorks_(rows) {
     if (approved !== 'YES') issues.push('Test export needs approval in the Sheet.');
     if (duplicateTitles.has(title.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase())) issues.push('Resolve the repeated work title.');
     if (!writers.length || writers.some(([,last, , ipi, role]) =>
-      !last || !/^(A|C|CA|AR|AD|SR|SA|TR|PA)$/.test(role) || ipi && !/^\d{9,11}$/.test(ipi))) {
+      !last || !/^(A|C|CA|AR|AD|SR|SA|TR)$/.test(role) || ipi && !/^\d{9,11}$/.test(ipi))) {
       issues.push('Review writer names, IPI and role codes.');
     }
     const claims = writers.filter(row => row.slice(5).some(Boolean));
@@ -220,4 +220,231 @@ function mosMlcDownloadDemo(templateBase64) {
   if (rows.length > 300) throw Error('MLC_EXPORT_EXCEEDS_300_ROWS');
   const workbook = templateBase64 === undefined ? mosMlcDemoXlsx_(rows) : mosMlcTemplateXlsx_(rows, templateBase64);
   return {name: workbook.getName(), base64: Utilities.base64Encode(workbook.getBytes()), rows: rows.length};
+}
+
+function mosMlcRegistrationRow_(draft) {
+  if (!draft || draft.reviewed !== true) throw Error('Confirm the work lookup, credits and collection share.');
+  const field = key => {
+    const value = draft[key];
+    if (typeof value !== 'string' || value.length > 250) throw Error('Check the registration fields.');
+    return value.trim();
+  };
+  const title = field('title');
+  if (!title || /^Fictional\b/i.test(title)) throw Error('Enter the real registered title.');
+  const id = ''; // Member song ID is optional.
+  const writer = [id, field('last'), field('first'), field('writerIpi'), field('role'),
+    field('publisher'), field('publisherIpi'), field('share')];
+  const track = field('track'), artist = field('artist');
+  const isrc = field('isrc').toUpperCase();
+  const work = mosMlcReviewWorks_({Works:[[id,title,'NEW_CONFIRMED','',field('iswc'),'YES']],
+    'Writers & Shares':[writer], Recordings:track || artist || isrc ? [[id,track,artist,isrc,'','YES']] : []}, true)[0];
+  if (work.issues.length) throw Error(work.issues.join(' '));
+  return work.exportRows[0];
+}
+
+// Transient workbook preparation. No portal credentials or submission.
+function mosMlcDownloadRegistration(draft, templateBase64) {
+  const row = mosMlcRegistrationRow_(draft);
+  const workbook = mosMlcTemplateXlsx_([row], templateBase64);
+  return {name:'MLC-New-Work.xlsx', base64:Utilities.base64Encode(workbook.getBytes())};
+}
+
+const MOS_MLC_IMPORT_COLUMNS = {
+  title: ['work title', 'song title', 'primary title', 'title'],
+  id: ['work id', 'member song id', 'members song id'],
+  iswc: ['iswc'],
+  songCode: ['mlc song code'],
+  last: ['writer last name', 'last name'],
+  first: ['writer first name', 'first name'],
+  writerIpi: ['writer ipi', 'writer ipi number'],
+  role: ['writer role', 'writer role code', 'role'],
+  publisher: ['publisher', 'publisher name'],
+  publisherIpi: ['publisher ipi', 'publisher ipi number'],
+  share: ['collection share', 'collection share %', 'controlled share'],
+  track: ['recording title'],
+  artist: ['recording artist', 'recording artist name'],
+  isrc: ['isrc', 'recording isrc']
+};
+
+function mosMlcReviewImport_(sheet, sourceRows) {
+  const header = sourceRows.shift();
+  if (header?.number !== 1) throw Error('Put the column headers in row 1.');
+  const columns = {};
+  for (const [key, aliases] of Object.entries(MOS_MLC_IMPORT_COLUMNS)) {
+    const matches = Object.keys(header.cells).filter(column =>
+      aliases.includes(header.cells[column].value.toLowerCase().replace(/[^a-z0-9% ]/g, ' ').replace(/\s+/g, ' ').trim()));
+    if (matches.length > 1) throw Error('Keep one column for ' + aliases[0] + '.');
+    if (matches.length) columns[key] = matches[0];
+  }
+  const missing = ['title', 'last', 'role', 'publisher', 'publisherIpi', 'share'].filter(key => !columns[key]);
+  if (missing.length) throw Error('Missing columns: ' + missing.map(key => MOS_MLC_IMPORT_COLUMNS[key][0]).join(', ') + '.');
+  const groups = new Map();
+  let rowCount = 0;
+  for (const {number, cells} of sourceRows) {
+    if (!Object.values(cells).some(cell => cell.value || cell.formula)) continue;
+    if (++rowCount > 300) throw Error('Use at most 300 data rows per upload. Split the list without splitting a work across files.');
+    const values = Object.fromEntries(Object.keys(MOS_MLC_IMPORT_COLUMNS).map(key => [key, cells[columns[key]]?.value || '']));
+    const share = cells[columns.share];
+    if (share?.percentage && /^\d*\.?\d+$/.test(values.share)) {
+      values.share = String(Number((Number(values.share) * 100).toPrecision(12)));
+    } else if (values.share.endsWith('%')) {
+      values.share = values.share.slice(0, -1).trim();
+    }
+    const id = values.id ? 'id:' + values.id.toUpperCase() : 'row:' + number;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push({number, values, formula: Object.values(columns).some(col => cells[col]?.formula)});
+  }
+  if (!rowCount) throw Error('Add at least one work below the header row.');
+
+  const specs = {Works: [], 'Writers & Shares': [], Recordings: []};
+  const entries = Array.from(groups.values(), (lines, index) => {
+    const id = String(index + 1);
+    const first = key => lines.find(line => line.values[key])?.values[key] || '';
+    const title = first('title');
+    const songCode = first('songCode');
+    const issues = [];
+    if (!title || /^Fictional\b/i.test(title)) issues.push('Enter the real work title.');
+    if (first('id').length > 20) issues.push('Work ID can be at most 20 characters.');
+    for (const key of ['title', 'iswc', 'track', 'artist', 'isrc']) {
+      const distinct = new Set(lines.map(line => line.values[key].toUpperCase()).filter(Boolean));
+      if (distinct.size > 1) issues.push('Check conflicting ' + MOS_MLC_IMPORT_COLUMNS[key][0] + ' values for this Work ID.');
+    }
+    specs.Works.push([id, title, songCode ? 'EXISTING' : 'NEW_CONFIRMED', songCode, first('iswc').toUpperCase(), 'YES']);
+    const recording = [first('track'), first('artist'), first('isrc').toUpperCase()];
+    if (recording.some(Boolean)) specs.Recordings.push([id, ...recording, '', 'YES']);
+    const writers = new Set();
+    for (const {number, values, formula} of lines) {
+      const {last, first: given, writerIpi, role, publisher, publisherIpi, share} = values;
+      const writer = writerIpi || (given + ' ' + last).toUpperCase();
+      if (writers.has(writer)) issues.push('Row ' + number + ': repeated writer for this work.');
+      writers.add(writer);
+      if (formula) issues.push('Row ' + number + ': replace formulas in registration fields with values.');
+      if (Object.values(values).some(value => value.length > 250)) issues.push('Row ' + number + ': keep registration fields within 250 characters.');
+      if (!last || !/^(A|C|CA|AR|AD|SR|SA|TR)$/i.test(role) || writerIpi && !/^\d{9,11}$/.test(writerIpi)) {
+        issues.push('Row ' + number + ': check the writer last name, role code and writer IPI.');
+      }
+      if ((publisher || publisherIpi || share || lines.length === 1) &&
+          (!publisher || !/^\d{9,11}$/.test(publisherIpi) || !/^\d{1,3}(\.\d{1,2})?$/.test(share) ||
+           Number(share) <= 0 || Number(share) > 100)) {
+        issues.push('Row ' + number + ': enter the publisher, verified IPI and a collection share above 0% and up to 100%.');
+      }
+      specs['Writers & Shares'].push([id, last, given, writerIpi, role.toUpperCase(), publisher, publisherIpi, share]);
+    }
+    return {memberId: first('id'), sourceRows: lines.map(line => line.number), issues};
+  });
+  const exportRows = [];
+  const works = mosMlcReviewWorks_(specs, true).map(({title, writerNames, publishers, issues, exportRows: rows}, i) => {
+    const entry = entries[i];
+    const allIssues = [...entry.issues, ...issues];
+    if (!allIssues.length) {
+      rows[0][2] = entry.memberId;
+      exportRows.push(...rows);
+    }
+    return {title, writerNames, publishers, sourceRows: entry.sourceRows, issues: allIssues};
+  });
+  return {sheet, rowCount, works, exportRows, ready: works.every(work => !work.issues.length)};
+}
+
+function mosMlcInspectImport(sourceBase64) {
+  const {sheet, rows} = mosMlcReadImportXlsx_(sourceBase64);
+  const {exportRows, ...preview} = mosMlcReviewImport_(sheet, rows);
+  return preview;
+}
+
+function mosMlcDownloadImport(sourceBase64, templateBase64, approved) {
+  if (approved !== true) throw Error('Confirm the batch review before downloading.');
+  const {sheet, rows} = mosMlcReadImportXlsx_(sourceBase64);
+  const batch = mosMlcReviewImport_(sheet, rows);
+  if (!batch.ready) throw Error('Fix the flagged rows and check the workbook again.');
+  const workbook = mosMlcTemplateXlsx_(batch.exportRows, templateBase64);
+  return {name: 'MLC-New-Works.xlsx', base64: Utilities.base64Encode(workbook.getBytes())};
+}
+
+function mosMlcCheckImportZip_(bytes) {
+  const uint = (offset, length) => {
+    let result = 0;
+    for (let i = length - 1; i >= 0; i--) result = result * 256 + (bytes[offset + i] & 255);
+    return result;
+  };
+  const invalid = () => { throw Error('Use an unencrypted .xlsx file saved by Excel or Google Sheets.'); };
+  let end = bytes.length - 22;
+  for (; end >= Math.max(0, bytes.length - 65557); end--) {
+    if (uint(end, 4) === 0x06054b50 && end + 22 + uint(end + 20, 2) === bytes.length) break;
+  }
+  if (end < Math.max(0, bytes.length - 65557) || uint(end + 4, 4)) invalid();
+  const count = uint(end + 10, 2);
+  let offset = uint(end + 16, 4);
+  if (!count || count > 256 || count !== uint(end + 8, 2) || offset + uint(end + 12, 4) !== end) invalid();
+  let expanded = 0;
+  for (let i = 0; i < count; i++) {
+    if (offset + 46 > end || uint(offset, 4) !== 0x02014b50 || uint(offset + 8, 2) & 1) invalid();
+    expanded += uint(offset + 24, 4);
+    if (expanded > 8 * 1024 * 1024) throw Error('The workbook is too large to inspect. Copy the registration list into a smaller workbook.');
+    offset += 46 + uint(offset + 28, 2) + uint(offset + 30, 2) + uint(offset + 32, 2);
+  }
+  if (offset !== end) invalid();
+}
+
+function mosMlcReadImportXlsx_(base64) {
+  if (typeof base64 !== 'string' || !base64 || base64.length > 1398104) throw Error('Choose an .xlsx file up to 1 MB.');
+  const bytes = Utilities.base64Decode(base64);
+  mosMlcCheckImportZip_(bytes);
+  let parts;
+  try {
+    parts = Utilities.unzip(Utilities.newBlob(bytes, 'application/zip'));
+  } catch (_) {
+    throw Error('Could not open that workbook. Save a fresh copy as .xlsx and try again.');
+  }
+  const files = new Map(parts.map(part => [part.getName(), part]));
+  const xml = path => {
+    const file = files.get(path);
+    if (!file) return null;
+    try {
+      const content = file.getDataAsString('UTF-8').replace(/^\ufeff/, '');
+      if (/<!DOCTYPE|<!ENTITY/i.test(content)) throw Error('Unsupported XML');
+      return XmlService.parse(content).getRootElement();
+    } catch (_) {
+      throw Error('Could not read the workbook data. Save a fresh copy as .xlsx and try again.');
+    }
+  };
+  const attr = (element, name) => element?.getAttribute(name)?.getValue() || '';
+  const workbook = xml('xl/workbook.xml');
+  const rels = xml('xl/_rels/workbook.xml.rels');
+  const ns = workbook?.getNamespace();
+  const tabs = workbook?.getChild('sheets', ns)?.getChildren('sheet', ns) || [];
+  const sheet = tabs.find(tab => attr(tab, 'name').toLowerCase() === 'works') || tabs[0];
+  const rns = XmlService.getNamespace('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+  const sheetId = sheet?.getAttribute('id', rns)?.getValue();
+  const relationship = rels?.getChildren('Relationship', rels.getNamespace())
+    .find(item => attr(item, 'Id') === sheetId && attr(item, 'Type').endsWith('/worksheet') && !attr(item, 'TargetMode'));
+  const target = attr(relationship, 'Target').replace(/^\/?xl\//, '');
+  const grid = /^worksheets\/[\w.-]+\.xml$/.test(target) ? xml('xl/' + target) : null;
+  const data = grid?.getChild('sheetData', ns);
+  if (!data) throw Error('No worksheet was found. Put the registration list on a Works tab or the first worksheet.');
+
+  const text = node => !node ? '' : (node.getChildText('t', ns) ||
+    node.getChildren('r', ns).map(run => run.getChildText('t', ns) || '').join(''));
+  const strings = xml('xl/sharedStrings.xml')?.getChildren('si', ns).map(text) || [];
+  const styles = xml('xl/styles.xml');
+  const percentFormats = new Set(['9', '10']);
+  for (const format of styles?.getChild('numFmts', ns)?.getChildren('numFmt', ns) || []) {
+    if (attr(format, 'formatCode').replace(/"[^"]*"|\\./g, '').includes('%')) percentFormats.add(attr(format, 'numFmtId'));
+  }
+  const percentStyles = (styles?.getChild('cellXfs', ns)?.getChildren('xf', ns) || [])
+    .map(style => percentFormats.has(attr(style, 'numFmtId')));
+  const rows = data.getChildren('row', ns).map((row, index) => {
+    const cells = {};
+    for (const cell of row.getChildren('c', ns)) {
+      const column = attr(cell, 'r').match(/^[A-Z]+/)?.[0];
+      if (!column) throw Error('Save the list as a new .xlsx workbook and try again.');
+      const type = attr(cell, 't');
+      const raw = cell.getChildText('v', ns) || '';
+      const value = type === 'inlineStr' ? text(cell.getChild('is', ns))
+        : type === 's' ? (strings[Number(raw)] || '') : raw;
+      cells[column] = {value: value.trim(), formula: Boolean(cell.getChild('f', ns)) || type === 'e',
+        percentage: (!type || type === 'n') && percentStyles[Number(attr(cell, 's'))] === true};
+    }
+    return {number: Number(attr(row, 'r')) || index + 1, cells};
+  });
+  return {sheet: attr(sheet, 'name'), rows};
 }

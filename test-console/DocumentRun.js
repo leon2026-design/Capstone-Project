@@ -79,7 +79,7 @@ function mosDocumentInput_(ctx, selectedId, archived, scheduled) {
     const imported = JSON.parse(PropertiesService.getScriptProperties().getProperty('MA_REPORT_' + selectedId) || 'null')?.state === 'IMPORTED';
     const inInput = mosDocumentParents_(f, ctx.p.PARSER_INPUT_FOLDER);
     const inOutput = mosDocumentParents_(f, ctx.p.PARSER_OUTPUT_FOLDER);
-    mosDocumentRequire_(!f.isTrashed() && f.getMimeType() === 'application/pdf' &&
+    mosDocumentRequire_(!f.isTrashed() && mosPickupSupportsFile_(f) &&
       (archived ? inOutput : (inInput || (imported && inOutput))), 'QUEUED_PDF_MOVED_OR_CHANGED');
     return f;
   }
@@ -155,6 +155,19 @@ function mosDocumentManifest_(ctx, s) {
   const rows = sheet.getDataRange().getDisplayValues().slice(1);
   return s.sharedBooks ? rows.filter(r => r[0] === s.runId).map(r => r.slice(1)) : rows;
 }
+function mosDocumentEngineBusy_(s) {
+  const key = s.phase === 'EXTRACTION' ? 'MA_RUN_LEASE' : 'MA06_ENRICHMENT_LEASE';
+  return JSON.parse(PropertiesService.getScriptProperties().getProperty(key) || 'null')?.expiresAt > Date.now();
+}
+
+// Only the scheduled parser's final durable save proves there is no later
+// unaccounted request in this execution. Never infer this from a count alone.
+function mosDocumentCheckpointSafe_(s, job) {
+  return s.scheduled && s.phase === 'EXTRACTION' && !!s.lease?.id && job?.savedLease === s.lease.id &&
+    job.fileId === s.documentId && job.digest === s.digest.slice(0, 16) &&
+    job.sections.some(section => section.done) && !job.sections.some(section => section.failed);
+}
+
 function mosDocumentProgress_(ctx, s) {
   const checkpoint = JSON.parse(PropertiesService.getScriptProperties().getProperty('MA_REPORT_' + s.documentId) || 'null');
   let ids;
@@ -165,16 +178,23 @@ function mosDocumentProgress_(ctx, s) {
     ids = imported && !checkpoint.duplicateOf && s.code !== 'DUPLICATE_REPORT_SKIPPED'
       ? mosDocumentIds_(ctx.db, url) : [];
   } else ids = mosDocumentIds_(ctx.db);
-  const jobs = mosDocumentJobs_(ctx).filter(j => !s.sharedBooks || ids.includes(j[1]));
+  const cohort = new Set(ids);
+  const jobs = mosDocumentJobs_(ctx).filter(j => !s.sharedBooks || cohort.has(j[1]));
   const platforms = s.platforms || [];
   const manifest = mosDocumentManifest_(ctx, s);
   if (s.phase === 'RESEARCH' || s.phase === 'COMPLETE')
     mosDocumentRequire_(mosDocumentDigest_(manifest.map(r => r.join('|'))) === s.eligibilityDigest, 'COHORT_MANIFEST_CHANGED');
   const eligible = manifest.filter(r => r[1] === 'ELIGIBLE').map(r => r[0]);
-  const completed = eligible.filter(id => platforms.every(platform => jobs.some(j => j[1] === id && j[3] === platform &&
-    !['QUEUED','PROCESSING'].includes(j[5]))));
+  const finishedPlatforms = new Map();
+  for (const job of jobs) {
+    if (['QUEUED','PROCESSING'].includes(job[5])) continue;
+    if (!finishedPlatforms.has(job[1])) finishedPlatforms.set(job[1], new Set());
+    finishedPlatforms.get(job[1]).add(job[3]);
+  }
+  const completed = eligible.filter(id => platforms.every(platform => finishedPlatforms.get(id)?.has(platform)));
   const job = marketingLoadJob_(s.documentId);
   return {ids, jobs, eligible, completed, imported: checkpoint?.state === 'IMPORTED',
+    savedAt: job?.savedAt, checkpointSafe: mosDocumentCheckpointSafe_(s, job),
     sectionsDone: job ? job.sections.filter(x => x.done).length : null,
     sectionsTotal: job ? job.sections.length : null,
     extractionBlocked: !!job && job.sections.some(x => x.failed)};
@@ -207,9 +227,16 @@ function mosDocumentSnapshot_(ctx, s) {
     candidates = candidateSheet.getDataRange().getDisplayValues().slice(1)
       .filter(row => x.ids.includes(row[2]) && row[12] === 'PENDING_REVIEW').length;
   }
+  const expired = s.state === 'RUNNING' && s.lease && s.lease.expiresAt <= Date.now();
+  const engineBusy = expired && mosDocumentEngineBusy_(s);
+  const overdue = s.state === 'RUNNING' && s.scheduled && !s.lease &&
+    mosPickupOverdue_(PropertiesService.getScriptProperties());
+  const health = expired ? (engineBusy || x.checkpointSafe ? 'RECOVERING' : 'INTERRUPTED') : overdue ? 'DELAYED' : '';
+  const progressAt = x.savedAt && (!s.progressAt || x.savedAt > Date.parse(s.progressAt))
+    ? new Date(x.savedAt).toISOString() : s.progressAt;
   return {schemaVersion: 'document-run/1', ready: true, run: {runId: s.runId, documentName: s.documentName, state: s.state, phase: s.phase,
-    code: s.code || '', scheduled: !!s.scheduled, reviewEachBatch: !!s.reviewEachBatch, busy: !!s.lease && s.lease.expiresAt > Date.now(),
-    updatedAt: s.updatedAt, progressAt: s.progressAt,
+    code: s.code || '', scheduled: !!s.scheduled, reviewEachBatch: !!s.reviewEachBatch, busy: !!s.lease && (s.lease.expiresAt > Date.now() || !!engineBusy),
+    updatedAt: s.updatedAt, progressAt, health, refreshStep: s.refreshStep || '',
     contactsImported: x.ids.length, eligibleContacts: x.eligible.length, excludedContacts: x.ids.length - x.eligible.length,
     contactsResearched: x.completed.length, platformJobs: x.jobs.length, sectionsDone: x.sectionsDone, sectionsTotal: x.sectionsTotal,
     imported: x.imported, archived: x.imported && mosDocumentIsArchived_(ctx, s.documentId),
@@ -277,11 +304,14 @@ function mosStartDocument_(pickupId) {
     return mosGetDocumentStatus();
   } catch (e) { return {ready: false, code: mosDocumentSafeCode_(e)}; }
 }
-function mosControlDocumentTest(action, expectedRunId) {
+function mosControlDocumentTest(action, expectedRunId, confirmInterrupted = false) {
   try {
     mosDocumentLock_(() => {
       mosDocumentContext_(); const s = mosDocumentRead_();
-      mosDocumentRequire_(s && ['pause','resume','cancel'].includes(action), 'INVALID_DOCUMENT_ACTION');
+      mosDocumentRequire_(['pause','resume','cancel'].includes(action), 'INVALID_DOCUMENT_ACTION');
+      if (!s && action === 'resume' && expectedRunId && mosPickupEntries_(PropertiesService.getScriptProperties().getProperties())
+          .some(job => job.attention && job.checkpoint?.runId === expectedRunId)) throw Error('RETRY_HELD_REPORT');
+      mosDocumentRequire_(!!s, 'DOCUMENT_RUN_MISMATCH');
       mosDocumentRequire_(action !== 'cancel' || !!expectedRunId, 'DOCUMENT_RUN_MISMATCH');
       mosDocumentRequire_(!expectedRunId || s.runId === expectedRunId, 'DOCUMENT_RUN_MISMATCH');
       if (mosDocumentTerminal_(s) && !(s.state === 'CANCELLED' && action === 'cancel')) return;
@@ -297,13 +327,16 @@ function mosControlDocumentTest(action, expectedRunId) {
         return;
       }
       if (action === 'resume') {
-        mosDocumentRequire_(!s.lease || s.lease.expiresAt <= Date.now(), 'CURRENT_BATCH_STILL_RUNNING');
+        mosDocumentRequire_(!s.lease || (s.lease.expiresAt <= Date.now() && !mosDocumentEngineBusy_(s)), 'CURRENT_BATCH_STILL_RUNNING');
+        const interrupted = (!!s.lease && !s.refreshStep) || s.code === 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME';
+        if (interrupted) mosDocumentRequire_(confirmInterrupted === true && expectedRunId === s.runId,
+          'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME');
         if (s.scheduled) mosRequirePickupItem_(s.documentId);
         s.pauseAfterBatch = false;
         s.lease = null; s.state = 'RUNNING'; s.code = ''; s.stalled = 0;
         if (s.scheduled) {
           const store = PropertiesService.getScriptProperties();
-          if (!mosPickupHasTicket_(store)) mosPickupSchedule_(1);
+          if (interrupted || !mosPickupHasTicket_(store)) mosPickupSchedule_(1);
         }
       } else if (s.lease?.expiresAt > Date.now()) {
         s.pauseAfterBatch = true;
@@ -331,8 +364,19 @@ function mosAdvanceDocument_(runId, pickupId) {
       mosDocumentRequire_(!s.scheduled || !!pickupId, 'USE_SCHEDULED_RESUME');
       if (s.state !== 'RUNNING') return null;
       if (s.lease) {
-        if (s.lease.expiresAt > Date.now()) return null;
-        s.state = 'PAUSED'; s.code = 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME'; s.lease = null; mosDocumentSave_(s); return null;
+        if (s.lease.expiresAt > Date.now() || mosDocumentEngineBusy_(s)) return null;
+        if (s.refreshStep) {
+          s.lease = null; s.state = 'PAUSED'; s.code = 'REPORT_REFRESH_INTERRUPTED';
+          mosDocumentSave_(s); return null;
+        }
+        if (s.pauseAfterBatch || !mosDocumentCheckpointSafe_(s, marketingLoadJob_(s.documentId))) {
+          s.state = 'PAUSED';
+          s.code = s.pauseAfterBatch ? 'PAUSED_BY_USER' : 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME';
+          s.pauseAfterBatch = false;
+          s.lease = null;
+          mosDocumentSave_(s);
+          return null;
+        }
       }
       const file = mosDocumentInput_(ctx, s.documentId, s.phase === 'RESEARCH', s.scheduled);
       marketingCheckReportDigest_(marketingFullDigest_(file.getBlob().getBytes()), s.digest);
@@ -343,29 +387,36 @@ function mosAdvanceDocument_(runId, pickupId) {
         const pending = [...new Set(x.jobs.filter(j => ['QUEUED','PROCESSING'].includes(j[5]) && (!s.sharedBooks || x.eligible.includes(j[1]))).map(j => j[1]))];
         mosDocumentRequire_(s.sharedBooks || pending.length <= 5, 'OVERSIZED_PENDING_BATCH');
         const batch = pending.length ? pending.slice(0,5) : x.eligible.filter(id => !x.completed.includes(id)).slice(0,5);
-        if (!batch.length) { s.state = 'COMPLETE'; s.phase = 'COMPLETE'; s.code = 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED'; mosDocumentSave_(s); return null; }
-        PropertiesService.getScriptProperties().setProperty('MA06_CONTACT_IDS', batch.join(','));
-        s.batch = batch;
+        if (!batch.length) s.refreshStep = s.refreshStep || 'FOLLOW_UP';
+        else {
+          mosDocumentRequire_(!s.refreshStep, 'IMPORTED_COHORT_CHANGED');
+          PropertiesService.getScriptProperties().setProperty('MA06_CONTACT_IDS', batch.join(','));
+          s.batch = batch;
+        }
       }
-      s.lease = {id: Utilities.getUuid(), expiresAt: Date.now() + 7 * 60 * 1000};
+      s.lease = {id: Utilities.getUuid(), expiresAt: Date.now() + 32 * 60 * 1000};
       mosDocumentSave_(s); return s;
     });
     if (!owned) return mosGetDocumentStatus();
-    MOS_DOCUMENT_EXECUTION = {runId: owned.runId, leaseId: owned.lease.id, pickupId: owned.scheduled ? owned.documentId : null};
+    MOS_DOCUMENT_EXECUTION = {startedAt: started, runId: owned.runId, leaseId: owned.lease.id, pickupId: owned.scheduled ? owned.documentId : null};
+    const stage = owned.refreshStep || owned.phase;
+    console.log('MOS batch started', owned.runId, owned.lease.id, stage);
     if (owned.phase === 'EXTRACTION') runMarketingAgent();
-    else {
-      runDJEnrichmentLive(owned.sharedBooks ? {contactIds: owned.batch} : undefined);
+    else if (owned.refreshStep) {
       const ctx = mosDocumentContext_();
-      djFollowUpSync(ctx.db);
-      marketingRefreshActionable_(ctx.db, ctx.source);
-    }
+      if (owned.refreshStep === 'FOLLOW_UP') djFollowUpSync(ctx.db);
+      else if (owned.refreshStep === 'ACTIONABLE') marketingRefreshActionable_(ctx.db, ctx.source);
+      else throw Error('INVALID_REPORT_REFRESH_STEP');
+    } else runDJEnrichmentLive(owned.sharedBooks ? {contactIds: owned.batch} : undefined);
+    console.log('MOS batch checkpointing', owned.runId, owned.lease.id, stage);
     mosDocumentLock_(() => {
       const ctx = mosDocumentContext_(), s = mosDocumentRead_();
       mosDocumentRequire_(s?.lease?.id === owned.lease.id, 'DOCUMENT_LEASE_CHANGED');
       if (s.state === 'CANCELLED') { s.lease = null; mosDocumentSave_(s); return; }
       const x = mosDocumentProgress_(ctx, s);
       if (x.sectionsDone > (s.progressSections || 0) || x.completed.length > (s.progressContacts || 0)) {
-        s.progressAt = new Date().toISOString();
+        const saved = s.phase === 'EXTRACTION' && x.savedAt;
+        s.progressAt = new Date(saved || Date.now()).toISOString();
         s.progressSections = x.sectionsDone;
         s.progressContacts = x.completed.length;
       }
@@ -382,13 +433,17 @@ function mosAdvanceDocument_(runId, pickupId) {
         }
       } else if (s.phase === 'EXTRACTION' && x.extractionBlocked) {
         s.state = 'PAUSED'; s.code = 'EXTRACTION_SECTION_FAILED';
+      } else if (owned.refreshStep === 'ACTIONABLE') {
+        delete s.refreshStep; s.state = 'COMPLETE'; s.phase = 'COMPLETE'; s.code = 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED';
+      } else if (owned.refreshStep === 'FOLLOW_UP') {
+        s.refreshStep = 'ACTIONABLE';
       } else if (s.phase === 'RESEARCH') {
         const signature = JSON.stringify(x.jobs.map(j => [j[0],j[5],j[6]]));
         s.stalled = s.lastSignature === marketingDigest_(Utilities.newBlob(signature).getBytes()) ? (s.stalled || 0) + 1 : 0;
         // Store a digest instead of platform job arrays in the bounded Script Property.
         s.lastSignature = marketingDigest_(Utilities.newBlob(signature).getBytes());
         if (s.stalled >= 3) { s.state = 'PAUSED'; s.code = 'NO_PROGRESS_REVIEW_REQUIRED'; }
-        if (x.completed.length === x.eligible.length) { s.state = 'COMPLETE'; s.phase = 'COMPLETE'; s.code = 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED'; }
+        if (x.completed.length === x.eligible.length) { s.refreshStep = 'FOLLOW_UP'; s.stalled = 0; }
         else if (s.reviewEachBatch && x.completed.length > (owned.reviewedContacts || 0)) {
           s.state = 'PAUSED'; s.code = 'BATCH_COMPLETE_REVIEW_BEFORE_CONTINUING';
           s.reviewedContacts = x.completed.length;

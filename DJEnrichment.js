@@ -1757,7 +1757,7 @@ function djEnrichmentFindCandidate(ss, enrichmentId) {
 	return matches[0] || null;
 }
 
-function djEnrichmentReview(ss, enrichmentId, decision, reviewer, notes) {
+function djEnrichmentReview(ss, enrichmentId, decision, reviewer, notes, beforeWrite) {
 	const id = djEnrichmentText(enrichmentId);
 	const action = djEnrichmentText(decision).toUpperCase();
 	const reviewerName = djEnrichmentText(reviewer);
@@ -1768,6 +1768,7 @@ function djEnrichmentReview(ss, enrichmentId, decision, reviewer, notes) {
 	}
 
 	return djEnrichmentLock(() => {
+		if (beforeWrite) beforeWrite();
 		const record = djEnrichmentFindCandidate(ss, id);
 		if (!record) throw new Error("Enrichment candidate not found.");
 		const previous = djEnrichmentText(record.row[12]);

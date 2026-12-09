@@ -24,25 +24,27 @@ function fixture(){
  return {...t,c,p,ctx,pdf,batches,realContext,legacy,errors,paid:()=>paid,archive:()=>folder='OUTPUT',changePdf:()=>bytes='changed'};
 }
 function start(t){const s=t.c.mosStartDocumentTest();assert.equal(s.ready,true,JSON.stringify(s));return s.run.runId;}
-test('web PDF upload requires Input edit access and queues identical contents only once without starting processing', () => {
+test('web report upload validates supported formats, requires Input edit access, and deduplicates without starting processing', () => {
  const t = fixture();
  const files = [];
  let access = 'VIEW';
  t.c.Session = {getActiveUser: () => ({getEmail: () => 'uploader@example.test'})};
  t.ctx.input.getAccess = () => access;
- t.ctx.input.getFilesByType = () => {
-  const items = files.values();
+ t.ctx.input.getFilesByType = mime => {
+  const items = files.filter(file => file.getMimeType() === mime).values();
   let next = items.next();
   return {hasNext: () => !next.done, next: () => { const file = next.value; next = items.next(); return file; }};
  };
  t.ctx.input.createFile = blob => {
-  const file = {getId: () => 'UPLOADED_PDF', getDateCreated: () => new Date(t.clock.now),
-   getBlob: () => blob, getSize: () => blob.getBytes().length, isTrashed: () => false};
+  const id = files.length ? 'UPLOADED_' + files.length : 'UPLOADED_PDF';
+  const file = {getId: () => id, getDateCreated: () => new Date(t.clock.now),
+   getBlob: () => blob, getMimeType: () => blob.mime, getSize: () => blob.getBytes().length, isTrashed: () => false};
   files.push(file);
   return file;
  };
  t.c.Utilities.base64Decode = value => Buffer.from(value, 'base64');
- t.c.Utilities.newBlob = bytes => ({getBytes: () => bytes});
+ t.c.Utilities.newBlob = (bytes, mime) => ({mime, getBytes: () => bytes, getDataAsString: () => bytes.toString('utf8')});
+ t.c.Utilities.parseCsv = text => text.split('\n').map(row => row.split(','));
  const request = (name, contents) => ({name, base64: Buffer.from(contents).toString('base64')});
  const upload = name => t.c.mosUploadPickupReport(request(name, '%PDF-1.7 mock'));
  assert.equal(upload('Report.pdf').code, 'REPORT_UPLOAD_ACCESS_REQUIRED');
@@ -60,12 +62,25 @@ test('web PDF upload requires Input edit access and queues identical contents on
  assert.equal(files.length, 1);
  assert.equal(t.paid(), 0);
  assert.equal(t.p.MOS_PICKUP_BATCH_CLOCK, undefined);
+ assert.equal(t.c.mosUploadPickupReport(request('unsupported.xlsx', 'data')).code, 'SELECT_ONE_REPORT');
+ assert.equal(t.c.mosUploadPickupReport(request('broken.docx', 'data')).code, 'INVALID_DOCX');
+ assert.equal(t.c.mosUploadPickupReport(request('unknown.csv', 'Unrelated,Header\nvalue,data')).code, 'INVALID_CAMPAIGN_CSV');
+ const csv = t.c.mosUploadPickupReport(request('export.csv', 'Name,Rating\nFixture DJ,4'));
+ assert.equal(csv.ok, true);
+ assert.equal(files.at(-1).getMimeType(), 'text/csv');
+ const docx = t.c.mosUploadPickupReport(request('campaign.docx', 'PK\x03\x04fixture'));
+ assert.equal(docx.ok, true);
+ assert.equal(docx.pickup.queuedCount, 3);
+ assert.equal(files.at(-1).getMimeType(), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+ assert.equal(t.c.mosUploadPickupReport(request('repeat.csv', 'Name,Rating\nFixture DJ,4')).duplicate, true);
+ assert.equal(files.length, 3);
+ assert.equal(t.paid(), 0);
 });
 
 function importReport(t){const id=start(t);const s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.phase,'RESEARCH',JSON.stringify(s));return id;}
 test('read-only status does not start extraction or create run state',()=>{const t=fixture();const s=t.c.mosGetDocumentStatus();assert.equal(s.run,null);assert.equal(t.paid(),0);assert.equal(t.p.MOS_DOCUMENT_RUN,undefined);});
 test('start is idempotent and does not perform paid work',()=>{const t=fixture();const id=start(t);assert.equal(start(t),id);assert.equal(t.paid(),0);});
-test('full document progresses through 5, 5, 1 contacts without resetting data or auto-approval',()=>{const t=fixture(),id=importReport(t);for(let i=0;i<3;i++)t.c.mosAdvanceDocumentTest(id);const s=t.c.mosGetDocumentStatus();assert.deepEqual(t.batches.map(b=>b.length),[5,5,1]);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);assert.equal(s.run.platformJobs,22);assert.equal(s.run.imported,true);assert.equal(s.run.archived,true);assert.equal(t.paid(),1);assert.equal(t.master.getLastRow(),12);t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,3);});
+test('full document progresses through 5, 5, 1 contacts without resetting data or auto-approval',()=>{const t=fixture(),id=importReport(t);for(let i=0;i<5;i++)t.c.mosAdvanceDocumentTest(id);const s=t.c.mosGetDocumentStatus();assert.deepEqual(t.batches.map(b=>b.length),[5,5,1]);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);assert.equal(s.run.platformJobs,22);assert.equal(s.run.imported,true);assert.equal(s.run.archived,true);assert.equal(t.paid(),1);assert.equal(t.master.getLastRow(),12);t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,3);});
 test('database containing imported data cannot start a new document',()=>{const t=fixture();t.master.appendRow(['CT-existing']);const s=t.c.mosStartDocumentTest();assert.equal(s.code,'FRESH_DEV_DATABASE_REQUIRED');assert.equal(t.paid(),0);});
 test('stale cohort is rejected without replacing contact IDs',()=>{const t=fixture();t.p.MA06_CONTACT_IDS='CT-old';assert.equal(t.c.mosStartDocumentTest().code,'STALE_COHORT_OR_LEASE');assert.equal(t.p.MA06_CONTACT_IDS,'CT-old');});
 test('pause prevents subsequent batches; resume continues the same run',()=>{const t=fixture(),id=importReport(t);t.c.mosControlDocumentTest('pause');t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,0);assert.equal(t.c.mosControlDocumentTest('resume').run.runId,id);t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,1);});
@@ -168,7 +183,7 @@ test('receipts preserve search cost and include no API keys',()=>{const t=fixtur
 
 const nextSource='NEW_EXTRACTION_BOOK',nextDb='NEW_CONTACTS_BOOK',requestId='00000000-0000-4000-8000-000000000001';
 function rotationFixture(){
- const t=fixture(),id=importReport(t);for(let i=0;i<3;i++)t.c.mosAdvanceDocumentTest(id);
+ const t=fixture(),id=importReport(t);for(let i=0;i<5;i++)t.c.mosAdvanceDocumentTest(id);
  const {c,p}=t;const iter=items=>{let n=0;return{hasNext:()=>n<items.length,next:()=>items[n++]};};
  const bookFile=folder=>({isTrashed:()=>false,getMimeType:()=> 'application/vnd.google-apps.spreadsheet',getName:()=> 'MOS DEV new',getParents:()=>iter([{getId:()=>folder}])});
  const files={SOURCE:bookFile('EXTRACTION_FOLDER'),DATABASE:bookFile('CONTACTS_FOLDER'),[nextSource]:bookFile('EXTRACTION_FOLDER'),[nextDb]:bookFile('CONTACTS_FOLDER')};
@@ -229,10 +244,14 @@ test('review-each-batch pauses after five and Resume advances the same cohort',(
  let s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'PAUSED');assert.equal(s.run.contactsResearched,5);
  t.c.mosAdvanceDocumentTest(id);assert.equal(t.batches.length,1);
  t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'PAUSED');assert.equal(s.run.contactsResearched,10);
- t.c.mosControlDocumentTest('resume');s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);
+ t.c.mosControlDocumentTest('resume');
+ for (const expected of ['FOLLOW_UP','ACTIONABLE','']) {
+   s=t.c.mosAdvanceDocumentTest(id);assert.equal(s.run.refreshStep,expected);
+ }
+ assert.equal(s.run.state,'COMPLETE');assert.equal(s.run.contactsResearched,11);
 });
 
-test('daily pickup watches for PDFs only while working and processes the queue independently', () => {
+test('daily pickup watches for reports only while working and processes mixed formats independently', () => {
   const t=rotationFixture(), {c,p}=t, timers=new Map(), order=[];
   const oldIds=t.master.rows.slice(1).map(r=>r[0]);
   const bindings=[p.SPREADSHEET_DATA_EXTRACTION,p.CONTACT_DATABASE_SPREADSHEET_ID];
@@ -247,11 +266,13 @@ test('daily pickup watches for PDFs only while working and processes the queue i
   const reports={};
   function add(id, created = 0){
     let parent='INPUT';
-    t.files[id]=reports[id]={getId:()=>id,getName:()=>id+'.pdf',getBlob:()=>({getBytes:()=>Buffer.from(id)}),
-      getMimeType:()=> 'application/pdf', isTrashed:()=>false,getDateCreated:()=>new Date(created),
+    const ext = id === 'A' ? 'csv' : id === 'B' ? 'docx' : 'pdf';
+    const mime = {csv:'text/csv',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',pdf:'application/pdf'}[ext];
+    t.files[id]=reports[id]={getId:()=>id,getName:()=>id+'.'+ext,getBlob:()=>({getBytes:()=>Buffer.from(id)}),
+      getMimeType:()=>mime, isTrashed:()=>false,getDateCreated:()=>new Date(created),
       getParents:()=>iter([{getId:()=>parent}]),archive:()=>parent='OUTPUT',remove:()=>parent='OTHER'};
   }
-  t.ctx.input.getFilesByType=()=>{scans++;return iter(Object.values(reports).filter(f=>c.mosDocumentParents_(f,'INPUT')));};
+  t.ctx.input.getFiles=()=>{scans++;return iter(Object.values(reports).filter(f=>c.mosDocumentParents_(f,'INPUT')));};
   c.SpreadsheetApp.create=()=>assert.fail('Daily pickup must reuse both spreadsheets');
   const researchBatches=[];
   c.runMarketingAgent=()=>{
@@ -348,7 +369,7 @@ test('daily pickup watches for PDFs only while working and processes the queue i
   const activeScanner=p.MOS_PICKUP_SCAN_CLOCK;
   assert.ok(activeScanner);
   add('LATE');
-  for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<20;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
+  for(let n=0;p.MOS_PICKUP_BATCH_CLOCK && n<30;n++) c.mosPickupBatch_({triggerUid:p.MOS_PICKUP_BATCH_CLOCK});
   assert.deepEqual(order,['extract A','research A','extract B','research B'],JSON.stringify(p.MOS_PICKUP_STATUS));
   const held = JSON.parse(p.MOS_PICKUP_PDF_BROKEN);
   assert.equal(held.attention,'DOCUMENT_CONTENT_CHANGED');
@@ -409,7 +430,7 @@ test('a removed active report is skipped only before extraction has a checkpoint
     const run=JSON.parse(p.MOS_DOCUMENT_RUN);run.scheduled=true;run.sharedBooks=true;p.MOS_DOCUMENT_RUN=JSON.stringify(run);
     p.MOS_PICKUP_ACTIVE='PDF_ID';p.MOS_PICKUP_PDF_PDF_ID='{}';p.MOS_PICKUP_PDF_NEXT='{}';
     if(started)p.MA_JOB_PDF_ID=JSON.stringify({sections:[{done:true}]});
-    t.ctx.input.getFilesByType=()=>({hasNext:()=>false});
+    t.ctx.input.getFiles=()=>({hasNext:()=>false});
     if(started){
       assert.throws(()=>c.mosPickupStep_(c.PropertiesService.getScriptProperties(),{id:'PDF_ID'}),/QUEUED_PDF_MOVED_OR_CHANGED/);
       assert.equal(c.mosDocumentRead_().state,'PAUSED');
@@ -514,4 +535,65 @@ test('portable setup fails before recording changes with invalid resources or an
     assert.throws(() => c.mosConfigureMarketingFromProperties_());
     assert.deepEqual(p,before);
   }
+});
+
+test('a second tab cannot resume or run research while the first worker is 29 minutes into its batch', () => {
+  const t = fixture(), id = importReport(t), research = t.c.runDJEnrichmentLive;
+  t.c.runDJEnrichmentLive = () => {
+    t.clock.now += 29 * 60000;
+    assert.equal(t.c.mosAdvanceDocumentTest(id).run.busy, true);
+    assert.equal(t.c.mosControlDocumentTest('resume', id, true).code, 'CURRENT_BATCH_STILL_RUNNING');
+    research();
+  };
+  assert.equal(t.c.mosAdvanceDocumentTest(id).run.contactsResearched, 5);
+  assert.equal(t.batches.length, 1);
+});
+
+test('refresh checkpoints survive interruption and resume without repeating research or completed follow-ups', () => {
+  const t = fixture(), id = importReport(t);
+  const calls = [];
+  t.c.djFollowUpSync = () => calls.push('follow-up');
+  t.c.marketingRefreshActionable_ = () => calls.push('actionable');
+  for (let n = 0; n < 3; n++) t.c.mosAdvanceDocumentTest(id);
+  assert.deepEqual(calls, []);
+  assert.equal(t.c.mosAdvanceDocumentTest(id).run.refreshStep, 'ACTIONABLE');
+  const saved = t.c.mosDocumentRead_();
+  saved.lease = {id:'timed-out-refresh', expiresAt:t.clock.now - 1};
+  t.c.mosDocumentSave_(saved);
+  assert.equal(t.c.mosAdvanceDocumentTest(id).run.code, 'REPORT_REFRESH_INTERRUPTED');
+  assert.equal(t.c.mosControlDocumentTest('resume', id).run.state, 'RUNNING');
+  assert.equal(t.c.mosAdvanceDocumentTest(id).run.state, 'COMPLETE');
+  assert.deepEqual(calls, ['follow-up','actionable']);
+  assert.equal(t.batches.length, 3);
+});
+
+test('resume on a detached held run directs the operator to the queue', () => {
+  const t = fixture();
+  t.p.MOS_PICKUP_PDF_SAVED = JSON.stringify({id:'SAVED', attention:'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME', checkpoint:{runId:'held-run'}});
+  assert.equal(t.c.mosControlDocumentTest('resume', 'held-run').code, 'RETRY_HELD_REPORT');
+  assert.equal(t.paid(), 0);
+});
+
+test('a recovery timer delivered during long scheduled research cannot dispatch another worker', () => {
+  const t = fixture(), id = importReport(t);
+  const run = t.c.mosDocumentRead_();
+  run.scheduled = true;
+  t.c.mosDocumentSave_(run);
+  Object.assign(t.p, {MOS_PICKUP_DAILY_CLOCK:'daily', MOS_PICKUP_ACTIVE:'PDF_ID',
+    MOS_PICKUP_BATCH_CLOCK:'ticket', MOS_PICKUP_PDF_PDF_ID:JSON.stringify({id:'PDF_ID'})});
+  const delays = [];
+  t.c.mosPickupSchedule_ = minutes => {
+    delays.push(minutes);
+    return t.p.MOS_PICKUP_BATCH_CLOCK = 'next-' + delays.length;
+  };
+  const research = t.c.runDJEnrichmentLive;
+  t.c.runDJEnrichmentLive = () => {
+    t.clock.now += 29 * 60000;
+    t.c.mosPickupBatch_({triggerUid:'ticket'});
+    assert.deepEqual(delays, [1]);
+    research();
+  };
+  const result = t.c.mosAdvanceDocument_(id, 'PDF_ID');
+  assert.equal(result.run?.contactsResearched, 5, JSON.stringify(result));
+  assert.equal(t.batches.length, 1);
 });

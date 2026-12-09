@@ -2,11 +2,11 @@
 
 **Start full document test** runs the manual one-PDF demo. It is separate from Node fixture regression tests and requires no local worker.
 
-**Daily report pickup** begins processing around 4 p.m. Eastern and works through the queue one PDF at a time. It keeps the configured extraction and contacts spreadsheets. Each new PDF gets its own extraction tab. Contact and campaign history accumulate in the shared database, and the scheduled run reuses completed research for contacts already linked to that report.
+**Daily report pickup** begins processing around 4 p.m. Eastern and works through queued PDF, CSV, and DOCX reports one at a time. It keeps the configured extraction and contacts spreadsheets. Each new report gets its own extraction tab. Contact and campaign history accumulate in the shared database, and the scheduled run reuses completed research for contacts already linked to that report.
 
-The daily trigger checks MOS DEV Input around 4 p.m. Eastern. While the queue is processing, a separate five-minute scan picks up additional PDFs. The worker schedules its next normal step after one minute and continues independently of the scan. Once the queue drains, new uploads wait for the next daily pickup.
+The daily trigger checks MOS DEV Input around 4 p.m. Eastern. While the queue is processing, a separate five-minute scan picks up additional reports. The worker schedules its next normal step after one minute and continues independently of the scan. Once the queue drains, new uploads wait for the next daily pickup.
 
-Files first seen together are ordered by Drive creation time, with a file ID tie-breaker. A pre-existing file moved into Input can have an older creation time. Waiting reports removed from Input are skipped. Once extraction has a checkpoint, restore a missing PDF to Input and click **Resume** to continue safely. Avoid replacing a queued or completed file in place. Upload revisions as new PDFs. Identical files are archived without repeating extraction or research.
+Files first seen together are ordered by Drive creation time, with a file ID tie-breaker. A pre-existing file moved into Input can have an older creation time. Waiting reports removed from Input are skipped. Once extraction has a checkpoint, restore a missing report to Input and click **Resume** to continue safely. Upload revisions as new files. Byte-identical files are archived without repeating extraction or research.
 
 **Pause extraction** and **Pause research** let the active batch finish before stopping. **Turn off automation** cancels future scheduled work.
 
@@ -29,7 +29,7 @@ The Apps Script manifest requires Drive, Sheets write, and external-request scop
 3. Put exactly one PDF copy in **MOS DEV Input**. Other files, a second PDF, or a changed source stop the run. Do not upload the historical original itself if it must remain in its historical folder: upload/copy it instead. The selected DEV copy is moved to DEV Processed after successful import.
 4. Open the updated console. It should display ready for one document; no run and no API requests yet. Press **Start full document test**, accept the explicit uncapped paid-run confirmation, and keep the page open.
 5. Watch extraction sections, imported contacts, eligible/excluded counts, distinct contacts researched, platform job count, candidates, API requests, tokens and searches. The Import checkpoint must be `IMPORTED` and `archived:true` before research starts.
-6. **Pause extraction** or **Pause research** stops subsequent batches after the current invocation finishes. The current batch can still make paid requests. Closing the page stops scheduling more batches after any current invocation. Reopen and **Resume** to continue. If a client loses the response, wait up to seven minutes for the lease. An expired execution pauses for review instead of automatically repeating uncertain work. Never clear checkpoints, jobs or the database to recover.
+6. **Pause extraction** or **Pause research** stops subsequent batches after the current invocation finishes. The current batch can still make paid requests. Closing the page stops scheduling more batches after any current invocation. Reopen and **Resume** to continue. If a client loses the response, allow the 32-minute ownership window for a timed-out worker. An expired execution pauses for review instead of automatically repeating uncertain work. Never clear checkpoints, jobs or the database to recover.
 
 Start refuses a database/extraction spreadsheet with existing data or stale extraction/cohort state. It only initializes missing Master_Contacts headers in an empty approved DEV database. It does not reset resources. Start is idempotent within a prepared session. After completion, use the explicit next-document setup below to bind fresh spreadsheets and archive the old session.
 
@@ -61,7 +61,7 @@ Run `node --test local-tests/*.cjs` and the focused console browser tests. `Docu
 
 ## Process or cancel queued reports
 
-Add PDFs to MOS DEV Input. With **Daily report pickup** enabled, Apps Script
+Add PDF, CSV, or DOCX reports to MOS DEV Input. With **Daily report pickup** enabled, Apps Script
 scans the folder and works through the reports in order after the daily trigger.
 All reports use the same extraction and contacts spreadsheets. You can close the
 console while pickup runs and reopen it to check progress.
@@ -69,8 +69,8 @@ console while pickup runs and reopen it to check progress.
 Use **Cancel report** and confirm to stop the current report. Saved rows, review
 candidates, and usage receipts stay available. Any request already in flight can
 finish and incur charges. After that batch releases its lease, daily pickup moves
-on to the next waiting PDF. The cancelled Drive file is skipped on future scans.
-An unimported PDF stays in Input so you can remove it or inspect it later.
+on to the next waiting report. The cancelled Drive file is skipped on future scans.
+An unimported report stays in Input so you can remove it or inspect it later.
 
 For the DEV check, queue two approved sample PDFs and cancel the first once it
 starts. Reopen the console after a pickup tick to check that the second advances.
@@ -97,12 +97,19 @@ source, unexpected columns, formulas, notes, or a mismatched archive copy stops
 maintenance. Check the Apps Script execution log if the archive stays pending.
 The maintenance path only operates on the Marketing error log. Contacts,
 report fingerprints, import links, usage, jobs, and review evidence are retained.
-### Add a PDF from Reports
+### Add a report from Reports
 
-In **Reports → Daily pickup**, choose or drop one PDF up to 10 MB and select
+In **Reports → Daily pickup**, choose or drop one PDF, CSV, or DOCX up to 10 MB and select
 **Add to queue**. Sign in with an account that can edit the configured report
-Input folder. Confirm the waiting count increases, then add the same PDF under
+Input folder. Confirm the waiting count increases, then add the same file under
 a different filename and verify the count stays the same.
 
-When Daily pickup is off, the PDF waits in the queue. Uploading a file does not
+When Daily pickup is off, the report waits in the queue. Uploading a file does not
 enable pickup or start a paid request. Enable pickup only for an approved run.
+
+Test two representative CSV and two DOCX exports. Compare imported contacts, ratings,
+comments, and campaign fields against the source. CSV expects a UTF-8 comma-separated
+file with column headers in the first nonblank row. CSV extraction uses no model calls.
+DOCX is temporarily converted to PDF for extraction. Contact research can use paid
+requests for any format. After import, check that the original file is in Processed
+and its Drive link appears in the saved results.
