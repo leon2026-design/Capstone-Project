@@ -5,7 +5,7 @@
  * These helpers do not modify spreadsheet data.
  */
 
-//Convert a value to lowercase and remove extra whitespace.
+// Convert a value to lowercase and remove extra whitespace.
 function contactMatchNormalizeText(value) {
 	return String(value ?? "")
 		.trim()
@@ -13,18 +13,18 @@ function contactMatchNormalizeText(value) {
 		.replace(/\s+/g, " ");
 }
 
-//Normalize a contact email address.
+// Normalize a contact email address.
 function contactMatchNormalizeEmail(value) {
 	return String(value ?? "")
 		.trim()
 		.toLowerCase();
 }
 
-//Normalize a phone number by removing formatting characters.
+// Normalize a phone number by removing formatting characters.
 function contactMatchNormalizePhone(value) {
 	const digits = String(value ?? "").replace(/\D/g, "");
 
-	//Remove the US country code when present.
+	// Remove the US country code when present.
 	if (digits.length === 11 && digits.startsWith("1")) {
 		return digits.slice(1);
 	}
@@ -32,7 +32,7 @@ function contactMatchNormalizePhone(value) {
 	return digits;
 }
 
-//Normalize a social account URL before comparing.
+// Normalize a social account URL before comparing.
 function contactMatchNormalizeSocial(value) {
 	return contactMatchNormalizeText(value)
 		.replace(/^https?:\/\//, "")
@@ -40,8 +40,8 @@ function contactMatchNormalizeSocial(value) {
 		.replace(/\/+$/, "");
 }
 
-//Convert multiple values into a normalized list.
-//ContactImporter stores multiple emails and social accounts separated by newlines.
+// Convert multiple values into a normalized list.
+// ContactImporter stores multiple emails and social accounts separated by newlines.
 function contactMatchSplitValues(value) {
 	return [
 		...new Set(
@@ -53,7 +53,7 @@ function contactMatchSplitValues(value) {
 	];
 }
 
-//Check whether two fields share at least one value.
+// Check whether two fields share at least one value.
 function contactMatchHasSharedValue(existingValue, incomingValue) {
 	const existingValues = new Set(
 		contactMatchSplitValues(existingValue)
@@ -64,7 +64,7 @@ function contactMatchHasSharedValue(existingValue, incomingValue) {
 	return incomingValues.some(value => existingValues.has(value));
 }
 
-//Check whether two contacts share a normalized phone number.
+// Check whether two contacts share a normalized phone number.
 function contactMatchHasSharedPhone(existingValue, incomingValue) {
 	const existingPhones = new Set(
 		contactMatchSplitValues(existingValue)
@@ -79,7 +79,7 @@ function contactMatchHasSharedPhone(existingValue, incomingValue) {
 	return incomingPhones.some(phone => existingPhones.has(phone));
 }
 
-//Check whether two contacts share a normalized social account.
+// Check whether two contacts share a normalized social account.
 function contactMatchHasSharedSocial(existingValue, incomingValue) {
 	const existingAccounts = new Set(
 		contactMatchSplitValues(existingValue)
@@ -94,7 +94,7 @@ function contactMatchHasSharedSocial(existingValue, incomingValue) {
 	return incomingAccounts.some(account => existingAccounts.has(account));
 }
 
-//Check whether two contacts share a common office email.
+// Check whether two contacts share a common office email.
 function contactMatchHasSharedOfficeEmail(existingEmail, incomingEmail) {
 	const officeNames = [
 		"info", "contact", "office", "admin",
@@ -114,8 +114,8 @@ function contactMatchHasSharedOfficeEmail(existingEmail, incomingEmail) {
 	});
 }
 
-//Identify strong matching evidence between two contacts.
-//Matching an email or social profile provides strong evidence, but does not automatically merge contacts.
+// Identify strong matching evidence between two contacts.
+// Matching an email or social profile provides strong evidence, but does not automatically merge contacts.
 function contactMatchGetStrongEvidence(existing, incoming) {
 	const matchingFields = [];
 
@@ -135,8 +135,8 @@ function contactMatchGetStrongEvidence(existing, incoming) {
 	return matchingFields;
 }
 
-//Check whether two names are identical or use known nicknames.
-//Similar names are only supporting evidence, not exact identity.
+// Check whether two names are identical or use known nicknames.
+// Similar names are only supporting evidence, not exact identity.
 function contactMatchNamesSimilar(existingName, incomingName) {
 	if (contactMatchHasSharedValue(existingName, incomingName)) {
 		return true;
@@ -145,17 +145,17 @@ function contactMatchNamesSimilar(existingName, incomingName) {
 	const name1 = contactMatchNormalizeText(existingName).split(" ");
 	const name2 = contactMatchNormalizeText(incomingName).split(" ");
 
-	//Only compare simple first-name and last-name pairs.
+	// Only compare simple first-name and last-name pairs.
 	if (name1.length !== 2 || name2.length !== 2) {
 		return false;
 	}
 
-	//Different last names are not matched by this rule.
+	// Different last names are not matched by this rule.
 	if (name1[1] !== name2[1]) {
 		return false;
 	}
 
-	//Known nickname pairs.
+	// Known nickname pairs.
 	const nicknameGroups = [
 		["michael", "mike"],
 		["william", "bill"],
@@ -168,29 +168,29 @@ function contactMatchNamesSimilar(existingName, incomingName) {
 	);
 }
 
-//Identify supporting evidence between two contacts.
-//Supporting evidence can indicate a possible duplicate, but must not trigger an automatic merge.
+// Identify supporting evidence between two contacts.
+// Supporting evidence can indicate a possible duplicate, but must not trigger an automatic merge.
 function contactMatchGetSupportingEvidence(existing, incoming) {
 	const matchingFields = [];
 
-	//Name / DJ Alias
+	// Name / DJ Alias
 	const sameName = contactMatchNamesSimilar(
 		existing["Name / DJ Alias"],
 		incoming["Name / DJ Alias"]
 	);
 
-	//Radio Station / Organization
+	// Radio Station / Organization
 	const sameOrganization = contactMatchHasSharedValue(
 		existing["Station / Venue / Organization"],
 		incoming["Station / Venue / Organization"]
 	);
 
-	//Name + Station / Organization
+	// Name + Station / Organization
 	if (sameName && sameOrganization) {
 		matchingFields.push("Name + Organization");
 	}
 
-	//Geographic information
+	// Geographic information
 	const sameCity = contactMatchHasSharedValue(
 		existing.City,
 		incoming.City
@@ -206,12 +206,12 @@ function contactMatchGetSupportingEvidence(existing, incoming) {
 		incoming.Country
 	);
 
-	//Name + sufficiently specific location
+	// Name + sufficiently specific location
 	if (sameName && sameCity && (sameState || sameCountry)) {
 		matchingFields.push("Name + Location");
 	}
 
-	//Phone number is supporting evidence only.
+	// Phone number is supporting evidence only.
 	if (contactMatchHasSharedPhone(existing.Phone, incoming.Phone)) {
 		matchingFields.push("Phone");
 	}
@@ -219,12 +219,12 @@ function contactMatchGetSupportingEvidence(existing, incoming) {
 	return matchingFields;
 }
 
-//Calculate a match score based on matching evidence.
-//The maximum score is 100.
+// Calculate a match score based on matching evidence.
+// The maximum score is 100.
 function contactMatchCalculateScore(strongEvidence, supportingEvidence) {
 	let score = 0;
 
-	//Strong matching evidence.
+	// Strong matching evidence.
 	if (strongEvidence.includes("Email")) {
 		score += 50;
 	}
@@ -233,7 +233,7 @@ function contactMatchCalculateScore(strongEvidence, supportingEvidence) {
 		score += 50;
 	}
 
-	//Supporting matching evidence.
+	// Supporting matching evidence.
 	if (supportingEvidence.includes("Name + Organization")) {
 		score += 30;
 	}
@@ -249,8 +249,8 @@ function contactMatchCalculateScore(strongEvidence, supportingEvidence) {
 	return Math.min(score, 100);
 }
 
-//Classify two contacts based on strong and supporting evidence.
-//Do not automatically merge contacts when identity information conflicts.
+// Classify two contacts based on strong and supporting evidence.
+// Do not automatically merge contacts when identity information conflicts.
 function contactMatchClassify(existing, incoming) {
 	const strongEvidence = contactMatchGetStrongEvidence(
 		existing, incoming
@@ -260,7 +260,7 @@ function contactMatchClassify(existing, incoming) {
 		existing, incoming
 	);
 
-	//Calculate the match score.
+	// Calculate the match score.
 	const matchScore = contactMatchCalculateScore(
 		strongEvidence,
 		supportingEvidence
@@ -268,7 +268,7 @@ function contactMatchClassify(existing, incoming) {
 
 	const conflictingFields = [];
 
-	//Check whether both contacts have different names.
+	// Check whether both contacts have different names.
 	const existingName = contactMatchNormalizeText(
 		existing["Name / DJ Alias"]
 	);
@@ -281,7 +281,7 @@ function contactMatchClassify(existing, incoming) {
 		conflictingFields.push("Name / DJ Alias");
 	}
 
-	//Check whether both contacts have different phone numbers.
+	// Check whether both contacts have different phone numbers.
 	const existingPhones = contactMatchSplitValues(existing.Phone);
 	const incomingPhones = contactMatchSplitValues(incoming.Phone);
 
@@ -293,14 +293,14 @@ function contactMatchClassify(existing, incoming) {
 		conflictingFields.push("Phone");
 	}
 
-	//Check whether the matching email is a shared office email.
+	// Check whether the matching email is a shared office email.
 	const sharedOfficeEmail = contactMatchHasSharedOfficeEmail(
 		existing.Email,
 		incoming.Email
 	);
 
-	//Strong evidence without conflicts can be an exact match.
-	//A shared office email needs review unless a social profile also matches.
+	// Strong evidence without conflicts can be an exact match.
+	// A shared office email needs review unless a social profile also matches.
 	if (
 		strongEvidence.length > 0 &&
 		conflictingFields.length === 0 &&
@@ -314,8 +314,8 @@ function contactMatchClassify(existing, incoming) {
 		};
 	}
 
-	//Strong evidence with a conflict needs human review.
-	//Name + organization or location also indicates a possible match.
+	// Strong evidence with a conflict needs human review.
+	// Name + organization or location also indicates a possible match.
 	const hasPotentialIdentityEvidence = supportingEvidence.some(
 		field =>
 			field === "Name + Organization" ||
@@ -331,7 +331,7 @@ function contactMatchClassify(existing, incoming) {
 		};
 	}
 
-	//Phone alone is not enough to establish identity.
+	// Phone alone is not enough to establish identity.
 	return {
 		status: "NO_MATCH",
 		matchScore,

@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load the Apps Script module.
+// Load the Apps Script module.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -23,7 +23,7 @@ const contactSafeMergeResolvePlan = vm.runInContext(
 	context
 );
 
-//Create an existing contact.
+// Create an existing contact.
 function makePrimary(overrides = {}) {
 	return {
 		"Contact ID": "CT-001",
@@ -39,7 +39,7 @@ function makePrimary(overrides = {}) {
 	};
 }
 
-//Create a second contact.
+// Create a second contact.
 function makeDuplicate(overrides = {}) {
 	return makePrimary({
 		"Contact ID": "CT-002",
@@ -48,7 +48,7 @@ function makeDuplicate(overrides = {}) {
 	});
 }
 
-//Create a mock saved backup for local tests only.
+// Create a mock saved backup for local tests only.
 function makeBackup(primary, duplicate, overrides = {}) {
 	return {
 		mergeId: "MG-001",
@@ -62,7 +62,7 @@ function makeBackup(primary, duplicate, overrides = {}) {
 	};
 }
 
-//Build a resolved plan from sample records.
+// Build a resolved plan from sample records.
 function resolve(primaryChanges = {}, duplicateChanges = {}, decisions = {}) {
 	const primary = makePrimary(primaryChanges);
 	const duplicate = makeDuplicate(duplicateChanges);
@@ -78,7 +78,7 @@ function resolve(primaryChanges = {}, duplicateChanges = {}, decisions = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run a local test.
+// Run a local test.
 function test(name, callback) {
 	try {
 		callback();
@@ -91,7 +91,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: A plan with no changes still cannot be written.
+// Test 1: A plan with no changes still cannot be written.
 test("Resolve plan with no blockers", () => {
 	const result = resolve();
 
@@ -104,7 +104,7 @@ test("Resolve plan with no blockers", () => {
 	assert.equal(result.readyForDataWrite, false);
 });
 
-//Test 2: Approve an additional email.
+// Test 2: Approve an additional email.
 test("Approve new email", () => {
 	const result = resolve(
 		{},
@@ -120,7 +120,7 @@ test("Approve new email", () => {
 	assert.equal(result.resolvedFields[0].decision, "APPROVE");
 });
 
-//Test 3: Keep the existing email.
+// Test 3: Keep the existing email.
 test("Keep primary email", () => {
 	const result = resolve(
 		{},
@@ -131,7 +131,7 @@ test("Keep primary email", () => {
 	assert.equal(result.mergedContact.Email, "alex@example.com");
 });
 
-//Test 4: Approve an additional phone.
+// Test 4: Approve an additional phone.
 test("Approve new phone", () => {
 	const result = resolve(
 		{},
@@ -145,7 +145,7 @@ test("Approve new phone", () => {
 	);
 });
 
-//Test 5: Keep the existing phone.
+// Test 5: Keep the existing phone.
 test("Keep primary phone", () => {
 	const result = resolve(
 		{},
@@ -156,7 +156,7 @@ test("Keep primary phone", () => {
 	assert.equal(result.mergedContact.Phone, "6145551000");
 });
 
-//Test 6: Approve an additional station.
+// Test 6: Approve an additional station.
 test("Approve new station", () => {
 	const field = "Station / Venue / Organization";
 
@@ -169,7 +169,7 @@ test("Approve new station", () => {
 	assert.equal(result.mergedContact[field], "WXYZ\nKABC");
 });
 
-//Test 7: Keep the existing station.
+// Test 7: Keep the existing station.
 test("Keep primary station", () => {
 	const field = "Station / Venue / Organization";
 
@@ -182,7 +182,7 @@ test("Keep primary station", () => {
 	assert.equal(result.mergedContact[field], "WXYZ");
 });
 
-//Test 8: Resolve a city conflict using duplicate value.
+// Test 8: Resolve a city conflict using duplicate value.
 test("Use duplicate city for conflict", () => {
 	const result = resolve(
 		{},
@@ -193,7 +193,7 @@ test("Use duplicate city for conflict", () => {
 	assert.equal(result.mergedContact.City, "Cleveland");
 });
 
-//Test 9: Resolve a city conflict using primary value.
+// Test 9: Resolve a city conflict using primary value.
 test("Keep primary city for conflict", () => {
 	const result = resolve(
 		{},
@@ -204,7 +204,7 @@ test("Keep primary city for conflict", () => {
 	assert.equal(result.mergedContact.City, "Columbus");
 });
 
-//Test 10: Process several decisions together.
+// Test 10: Process several decisions together.
 test("Resolve mixed field decisions", () => {
 	const result = resolve(
 		{},
@@ -232,7 +232,7 @@ test("Resolve mixed field decisions", () => {
 	assert.equal(result.readyForDataWrite, false);
 });
 
-//Test 11: Require every field decision.
+// Test 11: Require every field decision.
 test("Reject missing field decisions", () => {
 	assert.throws(() => resolve(
 		{},
@@ -246,7 +246,7 @@ test("Reject missing field decisions", () => {
 	), /Missing field decision/);
 });
 
-//Test 12: Validate email, phone and station decision types.
+// Test 12: Validate email, phone and station decision types.
 test("Reject invalid contact detail decision", () => {
 	assert.throws(() => resolve(
 		{},
@@ -255,7 +255,7 @@ test("Reject invalid contact detail decision", () => {
 	), /Invalid field approval decision/);
 });
 
-//Test 13: Validate conflict decision types.
+// Test 13: Validate conflict decision types.
 test("Reject invalid conflict decision", () => {
 	assert.throws(() => resolve(
 		{},
@@ -264,7 +264,7 @@ test("Reject invalid conflict decision", () => {
 	), /Invalid conflict resolution/);
 });
 
-//Test 14: Do not allow decisions for unrelated fields.
+// Test 14: Do not allow decisions for unrelated fields.
 test("Reject unexpected field decisions", () => {
 	assert.throws(() => resolve(
 		{},
@@ -273,7 +273,7 @@ test("Reject unexpected field decisions", () => {
 	), /Unexpected field decision/);
 });
 
-//Test 15: Reject malformed decisions and stale backups.
+// Test 15: Reject malformed decisions and stale backups.
 test("Reject invalid decisions and stale backup", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -303,7 +303,7 @@ test("Reject invalid decisions and stale backup", () => {
 	);
 });
 
-//Test 16: Never modify original data during resolution.
+// Test 16: Never modify original data during resolution.
 test("Do not mutate original contacts or backup", () => {
 	const primary = makePrimary();
 
@@ -338,7 +338,7 @@ test("Do not mutate original contacts or backup", () => {
 	assert.equal(result.readyForDataWrite, false);
 });
 
-//Display test results.
+// Display test results.
 console.log("\nContactSafeMergeResolution Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

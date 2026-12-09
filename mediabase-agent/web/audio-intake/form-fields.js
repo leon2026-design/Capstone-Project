@@ -28,6 +28,7 @@
     }
   }
 
+  // The local browser UI and the Node form automation share the same field mapping.
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = { applyMediabaseFields };
   }

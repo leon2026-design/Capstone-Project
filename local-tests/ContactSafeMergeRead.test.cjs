@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load ContactSafeMerge.js.
+// Load ContactSafeMerge.js.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -40,7 +40,7 @@ const HEADERS = [
 	"Last Updated"
 ];
 
-//Create a database row in the expected header order.
+// Create a database row in the expected header order.
 function makeRow(id, overrides = {}) {
 	const values = {
 		"Contact ID": id,
@@ -63,7 +63,7 @@ function makeRow(id, overrides = {}) {
 	return HEADERS.map(header => values[header]);
 }
 
-//Mock only the read methods used by the function.
+// Mock only the read methods used by the function.
 function makeSpreadsheet(rows = [], options = {}) {
 	const headers = options.headers || HEADERS;
 	const calls = [];
@@ -106,7 +106,7 @@ function makeSpreadsheet(rows = [], options = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run one independent test.
+// Run one independent test.
 function test(name, callback) {
 	try {
 		callback();
@@ -119,7 +119,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Read a matching contact.
+// Test 1: Read a matching contact.
 test("Read a contact by Contact ID", () => {
 	const ss = makeSpreadsheet([makeRow("CT-001")]);
 	const record = readContact(ss, "CT-001");
@@ -130,7 +130,7 @@ test("Read a contact by Contact ID", () => {
 	assert.equal(record.sheetRow, 2);
 });
 
-//Test 2: Find a contact below the first data row.
+// Test 2: Find a contact below the first data row.
 test("Read the correct row among multiple contacts", () => {
 	const ss = makeSpreadsheet([
 		makeRow("CT-001"),
@@ -144,7 +144,7 @@ test("Read the correct row among multiple contacts", () => {
 	assert.equal(record.sheetRow, 3);
 });
 
-//Test 3: Return real Date values rather than formatted text.
+// Test 3: Return real Date values rather than formatted text.
 test("Preserve Date values from getValues", () => {
 	const timestamp = new Date("2026-11-04T18:00:00.000Z");
 
@@ -162,7 +162,7 @@ test("Preserve Date values from getValues", () => {
 	);
 });
 
-//Test 4: Reject a missing contact.
+// Test 4: Reject a missing contact.
 test("Reject an unknown Contact ID", () => {
 	const ss = makeSpreadsheet([makeRow("CT-001")]);
 
@@ -172,7 +172,7 @@ test("Reject an unknown Contact ID", () => {
 	);
 });
 
-//Test 5: Reject duplicate IDs.
+// Test 5: Reject duplicate IDs.
 test("Reject duplicate Contact IDs", () => {
 	const ss = makeSpreadsheet([
 		makeRow("CT-001"),
@@ -185,7 +185,7 @@ test("Reject duplicate Contact IDs", () => {
 	);
 });
 
-//Test 6: Reject invalid input.
+// Test 6: Reject invalid input.
 test("Require spreadsheet and Contact ID", () => {
 	const ss = makeSpreadsheet([makeRow("CT-001")]);
 
@@ -205,7 +205,7 @@ test("Require spreadsheet and Contact ID", () => {
 	);
 });
 
-//Test 7: Reject absent database sheet.
+// Test 7: Reject absent database sheet.
 test("Reject missing Master_Contacts sheet", () => {
 	const ss = makeSpreadsheet([], {
 		missingSheet: true
@@ -217,7 +217,7 @@ test("Reject missing Master_Contacts sheet", () => {
 	);
 });
 
-//Test 8: Reject missing headers.
+// Test 8: Reject missing headers.
 test("Reject a sheet without headers", () => {
 	const ss = makeSpreadsheet([], {
 		lastRow: 0
@@ -229,7 +229,7 @@ test("Reject a sheet without headers", () => {
 	);
 });
 
-//Test 9: Reject incorrect header order.
+// Test 9: Reject incorrect header order.
 test("Reject changed Master_Contacts header order", () => {
 	const headers = [...HEADERS];
 
@@ -249,7 +249,7 @@ test("Reject changed Master_Contacts header order", () => {
 	);
 });
 
-//Test 10: Reject header-only database.
+// Test 10: Reject header-only database.
 test("Reject an empty Master_Contacts database", () => {
 	const ss = makeSpreadsheet([]);
 
@@ -259,7 +259,7 @@ test("Reject an empty Master_Contacts database", () => {
 	);
 });
 
-//Test 11: Preserve all expected fields.
+// Test 11: Preserve all expected fields.
 test("Return all 14 database columns", () => {
 	const ss = makeSpreadsheet([makeRow("CT-001")]);
 	const record = readContact(ss, "CT-001");
@@ -274,7 +274,7 @@ test("Return all 14 database columns", () => {
 	assert.equal(Object.keys(record).length, 15);
 });
 
-//Test 12: Never write to Google Sheets.
+// Test 12: Never write to Google Sheets.
 test("Read only without modifying spreadsheet data", () => {
 	const rows = [makeRow("CT-001")];
 	const before = JSON.stringify(rows);
@@ -288,7 +288,7 @@ test("Read only without modifying spreadsheet data", () => {
 	assert.equal(ss.calls[1].row, 2);
 });
 
-//Display test results.
+// Display test results.
 console.log("\nContactSafeMergeRead Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

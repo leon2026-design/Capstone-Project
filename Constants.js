@@ -42,7 +42,7 @@ const SPREADSHEET_DATA_EXTRACTION =
 const ISRC_SPREADSHEET =
   PropertiesService.getScriptProperties()
     .getProperty("ISRC_SPREADSHEET");
-//USER_AGENT - used to define the accessing technology for a less likely block of access when scraping websites for data...
+// USER_AGENT - used to define the accessing technology for a less likely block of access when scraping websites for data...
 // const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36";
 const ISRC_REGEX = /[A-Z]{2}-[A-Z0-9]{3}-[0-9]{2}-[0-9]{5}/g;
 

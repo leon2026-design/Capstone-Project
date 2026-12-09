@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load the Apps Script code in a test environment.
+// Load the Apps Script code in a test environment.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactChangeHistory.js"),
 	"utf8"
@@ -26,7 +26,7 @@ const {
 	context
 );
 
-//Simulate a Google Sheets worksheet.
+// Simulate a Google Sheets worksheet.
 class MockSheet {
 	constructor(name, maxRows = 100) {
 		this.name = name;
@@ -76,7 +76,7 @@ class MockSheet {
 				}
 			},
 
-			//Update a single cell.
+			// Update a single cell.
 			setValue: value => {
 				if (rowCount !== 1 || colCount !== 1) {
 					throw new Error("setValue requires one cell.");
@@ -116,7 +116,7 @@ class MockSheet {
 	}
 }
 
-//Simulate a Google Spreadsheet.
+// Simulate a Google Spreadsheet.
 class MockSpreadsheet {
 	constructor() {
 		this.sheets = new Map();
@@ -133,7 +133,7 @@ class MockSpreadsheet {
 	}
 }
 
-//Create a sample contact change.
+// Create a sample contact change.
 function makeChange(field, previousValue, proposedValue, changeType) {
 	return {
 		field,
@@ -143,7 +143,7 @@ function makeChange(field, previousValue, proposedValue, changeType) {
 	};
 }
 
-//Create a history record for review tests.
+// Create a history record for review tests.
 function createPendingChange(ss, contactId = "CT-100") {
 	contactHistoryRecordChanges(
 		ss,
@@ -165,7 +165,7 @@ function createPendingChange(ss, contactId = "CT-100") {
 let passed = 0;
 let failed = 0;
 
-//Run one test and report its result.
+// Run one test and report its result.
 function test(name, callback) {
 	try {
 		callback();
@@ -178,7 +178,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Create the history sheet.
+// Test 1: Create the history sheet.
 test("Create Change_History sheet", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = contactHistoryEnsureSheet(ss);
@@ -190,7 +190,7 @@ test("Create Change_History sheet", () => {
 	assert.equal(sheet.frozenRows, 1);
 });
 
-//Test 2: Reuse an existing sheet.
+// Test 2: Reuse an existing sheet.
 test("Reuse existing history sheet", () => {
 	const ss = new MockSpreadsheet();
 	const first = contactHistoryEnsureSheet(ss);
@@ -200,7 +200,7 @@ test("Reuse existing history sheet", () => {
 	assert.equal(first.rows.length, 1);
 });
 
-//Test 3: Reject incorrect headers.
+// Test 3: Reject incorrect headers.
 test("Reject incorrect sheet headers", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = ss.insertSheet("Change_History");
@@ -210,12 +210,12 @@ test("Reject incorrect sheet headers", () => {
 	assert.equal(sheet.rows[0][0], "Wrong Header");
 });
 
-//Test 4: Reject missing spreadsheet.
+// Test 4: Reject missing spreadsheet.
 test("Reject missing spreadsheet", () => {
 	assert.throws(() => contactHistoryEnsureSheet(null));
 });
 
-//Test 5: Record a new email change.
+// Test 5: Record a new email change.
 test("Record pending email change", () => {
 	const ss = new MockSpreadsheet();
 	const changes = [
@@ -248,7 +248,7 @@ test("Record pending email change", () => {
 	assert.equal(typeof row[5].getTime, "function");
 });
 
-//Test 6: Record multiple changes.
+// Test 6: Record multiple changes.
 test("Record multiple contact changes", () => {
 	const ss = new MockSpreadsheet();
 	const changes = [
@@ -268,7 +268,7 @@ test("Record multiple contact changes", () => {
 	assert.equal(ss.getSheetByName("Change_History").rows.length, 4);
 });
 
-//Test 7: Skip unchanged fields.
+// Test 7: Skip unchanged fields.
 test("Skip unchanged fields", () => {
 	const ss = new MockSpreadsheet();
 
@@ -283,7 +283,7 @@ test("Skip unchanged fields", () => {
 	assert.equal(ss.getSheetByName("Change_History").rows.length, 1);
 });
 
-//Test 8: Prevent repeated pending changes.
+// Test 8: Prevent repeated pending changes.
 test("Prevent duplicate pending changes", () => {
 	const ss = new MockSpreadsheet();
 	const changes = [
@@ -298,7 +298,7 @@ test("Prevent duplicate pending changes", () => {
 	assert.equal(ss.getSheetByName("Change_History").rows.length, 2);
 });
 
-//Test 9: Prevent duplicates within one batch.
+// Test 9: Prevent duplicates within one batch.
 test("Prevent duplicates in the same batch", () => {
 	const ss = new MockSpreadsheet();
 	const change = makeChange("Phone", "", "6145551234", "NEWLY_POPULATED");
@@ -313,7 +313,7 @@ test("Prevent duplicates in the same batch", () => {
 	assert.equal(count, 1);
 });
 
-//Test 10: Preserve different sources.
+// Test 10: Preserve different sources.
 test("Record changes from different sources", () => {
 	const ss = new MockSpreadsheet();
 	const changes = [
@@ -333,7 +333,7 @@ test("Record changes from different sources", () => {
 	assert.equal(ss.getSheetByName("Change_History").rows.length, 3);
 });
 
-//Test 11: Preserve reviewed history.
+// Test 11: Preserve reviewed history.
 test("Keep reviewed history records", () => {
 	const ss = new MockSpreadsheet();
 	const changes = [
@@ -357,7 +357,7 @@ test("Keep reviewed history records", () => {
 	assert.equal(sheet.rows[2][6], "Pending");
 });
 
-//Test 12: Reject invalid input.
+// Test 12: Reject invalid input.
 test("Reject invalid change inputs", () => {
 	const ss = new MockSpreadsheet();
 
@@ -374,7 +374,7 @@ test("Reject invalid change inputs", () => {
 	);
 });
 
-//Test 13: Reject changes without a field.
+// Test 13: Reject changes without a field.
 test("Reject missing change field", () => {
 	const ss = new MockSpreadsheet();
 
@@ -388,7 +388,7 @@ test("Reject missing change field", () => {
 	);
 });
 
-//Test 14: Skip empty proposed values.
+// Test 14: Skip empty proposed values.
 test("Skip empty proposed values", () => {
 	const ss = new MockSpreadsheet();
 
@@ -402,14 +402,14 @@ test("Skip empty proposed values", () => {
 	assert.equal(count, 0);
 });
 
-//Test 15: Protect against spreadsheet formulas.
+// Test 15: Protect against spreadsheet formulas.
 test("Escape spreadsheet formulas", () => {
 	assert.equal(contactHistorySafeValue("=1+1"), "'=1+1");
 	assert.equal(contactHistorySafeValue("+SUM(A1:A2)"), "'+SUM(A1:A2)");
 	assert.equal(contactHistorySafeValue("normal text"), "normal text");
 });
 
-//Test 16: Expand sheet row capacity.
+// Test 16: Expand sheet row capacity.
 test("Expand sheet when more rows are needed", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = contactHistoryEnsureSheet(ss);
@@ -426,7 +426,7 @@ test("Expand sheet when more rows are needed", () => {
 	assert.equal(sheet.getMaxRows(), 2);
 });
 
-//Test 17: Approve a pending change.
+// Test 17: Approve a pending change.
 test("Approve pending change", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -439,7 +439,7 @@ test("Approve pending change", () => {
 	assert.ok(Number.isFinite(sheet.rows[1][7].getTime()));
 });
 
-//Test 18: Reject a pending change.
+// Test 18: Reject a pending change.
 test("Reject pending change", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -451,7 +451,7 @@ test("Reject pending change", () => {
 	assert.equal(sheet.rows[1][7], "");
 });
 
-//Test 19: Mark a change for further research.
+// Test 19: Mark a change for further research.
 test("Mark change for further research", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -467,7 +467,7 @@ test("Mark change for further research", () => {
 	assert.equal(sheet.rows[1][7], "");
 });
 
-//Test 20: Approve after further research.
+// Test 20: Approve after further research.
 test("Approve change after further research", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -480,7 +480,7 @@ test("Approve change after further research", () => {
 	assert.equal(typeof sheet.rows[1][7].getTime, "function");
 });
 
-//Test 21: Reject after further research.
+// Test 21: Reject after further research.
 test("Reject change after further research", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -493,7 +493,7 @@ test("Reject change after further research", () => {
 	assert.equal(sheet.rows[1][7], "");
 });
 
-//Test 22: Prevent changes to final decisions.
+// Test 22: Prevent changes to final decisions.
 test("Prevent reviewing finalized changes", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -521,7 +521,7 @@ test("Prevent reviewing finalized changes", () => {
 	assert.equal(sheet.rows[2][6], "Rejected");
 });
 
-//Test 23: Reject invalid review decisions.
+// Test 23: Reject invalid review decisions.
 test("Reject invalid review decisions", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -538,7 +538,7 @@ test("Reject invalid review decisions", () => {
 	assert.equal(sheet.rows[1][7], "");
 });
 
-//Test 24: Reject invalid row numbers.
+// Test 24: Reject invalid row numbers.
 test("Reject invalid history row numbers", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = createPendingChange(ss);
@@ -566,7 +566,7 @@ test("Reject invalid history row numbers", () => {
 	assert.equal(sheet.rows[1][6], "Pending");
 });
 
-//Display final test results.
+// Display final test results.
 console.log("\nContactChangeHistory Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

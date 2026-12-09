@@ -387,7 +387,7 @@ function importReportContactsUnlocked_(reportTabIds) {
           for (const [field,val] of Object.entries(candidate)) {
             if (!val) continue;
 
-            //Existing contact details require manual review before updating.
+            // Existing contact details require manual review before updating.
             if (existing && protectedFields.has(field)) {
               if (!contactImportValueAlreadyKnown(field, person[field], val))
                 notes.push(field + ": report says " + val + " (manual review required)");

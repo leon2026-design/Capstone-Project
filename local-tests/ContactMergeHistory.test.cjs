@@ -11,14 +11,14 @@ const vm = require("node:vm");
 
 let uuidCounter = 0;
 
-//Create an Apps Script test environment.
+// Create an Apps Script test environment.
 const context = vm.createContext({
 	Utilities: {
 		getUuid: () => "test-uuid-" + (++uuidCounter)
 	}
 });
 
-//Load both modules into the same environment.
+// Load both modules into the same environment.
 for (const filename of [
 	"ContactSafeMerge.js",
 	"ContactMergeHistory.js"
@@ -48,7 +48,7 @@ const {
 	context
 );
 
-//Simulate a Google Sheets worksheet.
+// Simulate a Google Sheets worksheet.
 class MockSheet {
 	constructor(name, maxRows = 100) {
 		this.name = name;
@@ -123,7 +123,7 @@ class MockSheet {
 	}
 }
 
-//Simulate a Google Spreadsheet.
+// Simulate a Google Spreadsheet.
 class MockSpreadsheet {
 	constructor() {
 		this.sheets = new Map();
@@ -140,7 +140,7 @@ class MockSpreadsheet {
 	}
 }
 
-//Create the primary contact.
+// Create the primary contact.
 function makePrimary(overrides = {}) {
 	return {
 		"Contact ID": "CT-001",
@@ -155,7 +155,7 @@ function makePrimary(overrides = {}) {
 	};
 }
 
-//Create the duplicate contact.
+// Create the duplicate contact.
 function makeDuplicate(overrides = {}) {
 	return {
 		"Contact ID": "CT-002",
@@ -170,7 +170,7 @@ function makeDuplicate(overrides = {}) {
 	};
 }
 
-//Create a manually approved review record.
+// Create a manually approved review record.
 function makeReview(overrides = {}) {
 	return {
 		"Match ID": "MATCH-001",
@@ -183,7 +183,7 @@ function makeReview(overrides = {}) {
 	};
 }
 
-//Create a snapshot using the actual Safe Merge function.
+// Create a snapshot using the actual Safe Merge function.
 function makeSnapshot(overrides = {}) {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -197,7 +197,7 @@ function makeSnapshot(overrides = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run a test.
+// Run a test.
 function test(name, callback) {
 	try {
 		callback();
@@ -210,7 +210,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Create the history sheet.
+// Test 1: Create the history sheet.
 test("Create Merge_History sheet", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = contactMergeHistoryEnsureSheet(ss);
@@ -222,7 +222,7 @@ test("Create Merge_History sheet", () => {
 	assert.equal(sheet.frozenRows, 1);
 });
 
-//Test 2: Reuse an existing sheet.
+// Test 2: Reuse an existing sheet.
 test("Reuse existing history sheet", () => {
 	const ss = new MockSpreadsheet();
 
@@ -233,7 +233,7 @@ test("Reuse existing history sheet", () => {
 	assert.equal(first.rows.length, 1);
 });
 
-//Test 3: Reject incorrect headers.
+// Test 3: Reject incorrect headers.
 test("Reject incorrect history headers", () => {
 	const ss = new MockSpreadsheet();
 	const sheet = ss.insertSheet("Merge_History");
@@ -244,12 +244,12 @@ test("Reject incorrect history headers", () => {
 	assert.equal(sheet.rows[0][0], "Wrong Header");
 });
 
-//Test 4: Reject missing spreadsheet.
+// Test 4: Reject missing spreadsheet.
 test("Reject missing spreadsheet", () => {
 	assert.throws(() => contactMergeHistoryEnsureSheet(null));
 });
 
-//Test 5: Save a verified backup.
+// Test 5: Save a verified backup.
 test("Save and verify contact backup", () => {
 	const ss = new MockSpreadsheet();
 
@@ -268,7 +268,7 @@ test("Save and verify contact backup", () => {
 	assert.equal(sheet.rows[1][10], "BACKUP_SAVED");
 });
 
-//Test 6: Preserve both original contacts.
+// Test 6: Preserve both original contacts.
 test("Preserve original contact data", () => {
 	const ss = new MockSpreadsheet();
 
@@ -296,7 +296,7 @@ test("Preserve original contact data", () => {
 	);
 });
 
-//Test 7: Preserve source information.
+// Test 7: Preserve source information.
 test("Preserve sources and original row positions", () => {
 	const ss = new MockSpreadsheet();
 
@@ -314,7 +314,7 @@ test("Preserve sources and original row positions", () => {
 	assert.equal(duplicate.sheetRow, 5);
 });
 
-//Test 8: Preserve manual review information.
+// Test 8: Preserve manual review information.
 test("Preserve manual approval details", () => {
 	const ss = new MockSpreadsheet();
 
@@ -331,7 +331,7 @@ test("Preserve manual approval details", () => {
 	assert.equal(typeof row[6].getTime, "function");
 });
 
-//Test 9: Keep the merged state empty before applying.
+// Test 9: Keep the merged state empty before applying.
 test("Do not mark a merge as applied", () => {
 	const ss = new MockSpreadsheet();
 
@@ -345,7 +345,7 @@ test("Do not mark a merge as applied", () => {
 	assert.equal(row[12], "");
 });
 
-//Test 10: Prevent duplicate Match IDs.
+// Test 10: Prevent duplicate Match IDs.
 test("Prevent repeated backup for the same match", () => {
 	const ss = new MockSpreadsheet();
 
@@ -361,7 +361,7 @@ test("Prevent repeated backup for the same match", () => {
 	);
 });
 
-//Test 11: Allow separate approved matches.
+// Test 11: Allow separate approved matches.
 test("Allow different Match IDs", () => {
 	const ss = new MockSpreadsheet();
 
@@ -384,7 +384,7 @@ test("Allow different Match IDs", () => {
 	);
 });
 
-//Test 12: Reject invalid snapshot status.
+// Test 12: Reject invalid snapshot status.
 test("Require an unpersisted snapshot", () => {
 	const ss = new MockSpreadsheet();
 
@@ -407,7 +407,7 @@ test("Require an unpersisted snapshot", () => {
 	);
 });
 
-//Test 13: Reject invalid contact IDs.
+// Test 13: Reject invalid contact IDs.
 test("Reject invalid contact IDs", () => {
 	const ss = new MockSpreadsheet();
 
@@ -426,7 +426,7 @@ test("Reject invalid contact IDs", () => {
 	);
 });
 
-//Test 14: Require review information.
+// Test 14: Require review information.
 test("Require match and reviewer information", () => {
 	const ss = new MockSpreadsheet();
 
@@ -445,7 +445,7 @@ test("Require match and reviewer information", () => {
 	);
 });
 
-//Test 15: Reject invalid dates.
+// Test 15: Reject invalid dates.
 test("Reject invalid backup dates", () => {
 	const ss = new MockSpreadsheet();
 
@@ -464,7 +464,7 @@ test("Reject invalid backup dates", () => {
 	);
 });
 
-//Test 16: Reject mismatched backup records.
+// Test 16: Reject mismatched backup records.
 test("Reject mismatched snapshot IDs", () => {
 	const ss = new MockSpreadsheet();
 
@@ -491,7 +491,7 @@ test("Reject mismatched snapshot IDs", () => {
 	);
 });
 
-//Test 17: Reject unsupported or oversized data.
+// Test 17: Reject unsupported or oversized data.
 test("Reject invalid backup field values", () => {
 	assert.throws(() =>
 		contactMergeHistorySerializeContact({
@@ -518,7 +518,7 @@ test("Reject invalid backup field values", () => {
 	);
 });
 
-//Test 18: Protect spreadsheet values and expand rows.
+// Test 18: Protect spreadsheet values and expand rows.
 test("Escape formulas and expand sheet capacity", () => {
 	assert.equal(
 		contactMergeHistorySafeCell("=1+1"),
@@ -549,7 +549,7 @@ test("Escape formulas and expand sheet capacity", () => {
 	assert.equal(sheet.getMaxRows(), 2);
 });
 
-//Display final results.
+// Display final results.
 console.log("\nContactMergeHistory Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

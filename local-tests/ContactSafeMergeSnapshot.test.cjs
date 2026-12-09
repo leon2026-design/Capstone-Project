@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load the Safe Merge module.
+// Load the Safe Merge module.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -23,7 +23,7 @@ const contactSafeMergeCreateSnapshot = vm.runInContext(
 	context
 );
 
-//Create a primary contact.
+// Create a primary contact.
 function makePrimary(overrides = {}) {
 	return {
 		"Contact ID": "CT-001",
@@ -38,7 +38,7 @@ function makePrimary(overrides = {}) {
 	};
 }
 
-//Create a duplicate contact.
+// Create a duplicate contact.
 function makeDuplicate(overrides = {}) {
 	return {
 		"Contact ID": "CT-002",
@@ -53,7 +53,7 @@ function makeDuplicate(overrides = {}) {
 	};
 }
 
-//Create an approved review record.
+// Create an approved review record.
 function makeReview(overrides = {}) {
 	return {
 		"Match ID": "MATCH-001",
@@ -69,7 +69,7 @@ function makeReview(overrides = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run an individual test.
+// Run an individual test.
 function test(name, callback) {
 	try {
 		callback();
@@ -82,7 +82,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Preserve both contact IDs.
+// Test 1: Preserve both contact IDs.
 test("Preserve both contact IDs", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -94,7 +94,7 @@ test("Preserve both contact IDs", () => {
 	assert.equal(snapshot.duplicateContactId, "CT-002");
 });
 
-//Test 2: Preserve review information.
+// Test 2: Preserve review information.
 test("Preserve manual approval details", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -107,7 +107,7 @@ test("Preserve manual approval details", () => {
 	assert.equal(snapshot.reviewDate, "2026-11-04T00:00:00.000Z");
 });
 
-//Test 3: Preserve original email addresses.
+// Test 3: Preserve original email addresses.
 test("Preserve original email values", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -119,7 +119,7 @@ test("Preserve original email values", () => {
 	assert.equal(snapshot.duplicateBefore.Email, "alex@radio.com");
 });
 
-//Test 4: Preserve original station data.
+// Test 4: Preserve original station data.
 test("Preserve original station values", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -138,7 +138,7 @@ test("Preserve original station values", () => {
 	);
 });
 
-//Test 5: Preserve sources and sheet positions.
+// Test 5: Preserve sources and sheet positions.
 test("Preserve sources and sheet positions", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -152,7 +152,7 @@ test("Preserve sources and sheet positions", () => {
 	assert.equal(snapshot.duplicateBefore.sheetRow, 5);
 });
 
-//Test 6: Create an independent primary backup.
+// Test 6: Create an independent primary backup.
 test("Create independent primary backup", () => {
 	const primary = makePrimary();
 
@@ -168,7 +168,7 @@ test("Create independent primary backup", () => {
 	assert.notEqual(snapshot.primaryBefore, primary);
 });
 
-//Test 7: Create an independent duplicate backup.
+// Test 7: Create an independent duplicate backup.
 test("Create independent duplicate backup", () => {
 	const duplicate = makeDuplicate();
 
@@ -184,7 +184,7 @@ test("Create independent duplicate backup", () => {
 	assert.notEqual(snapshot.duplicateBefore, duplicate);
 });
 
-//Test 8: Keep a valid snapshot creation date.
+// Test 8: Keep a valid snapshot creation date.
 test("Record snapshot creation time", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -196,7 +196,7 @@ test("Record snapshot creation time", () => {
 	assert.ok(Number.isFinite(snapshot.createdAt.getTime()));
 });
 
-//Test 9: Mark backup as not persisted.
+// Test 9: Mark backup as not persisted.
 test("Do not claim backup is persisted", () => {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -207,7 +207,7 @@ test("Do not claim backup is persisted", () => {
 	assert.equal(snapshot.persisted, false);
 });
 
-//Test 10: Reject an unapproved merge.
+// Test 10: Reject an unapproved merge.
 test("Reject unapproved snapshot creation", () => {
 	assert.throws(() =>
 		contactSafeMergeCreateSnapshot(
@@ -220,7 +220,7 @@ test("Reject unapproved snapshot creation", () => {
 	);
 });
 
-//Test 11: Reject mismatched contact IDs.
+// Test 11: Reject mismatched contact IDs.
 test("Reject incorrect contact approval", () => {
 	assert.throws(() =>
 		contactSafeMergeCreateSnapshot(
@@ -233,7 +233,7 @@ test("Reject incorrect contact approval", () => {
 	);
 });
 
-//Test 12: Reject unsupported nested values.
+// Test 12: Reject unsupported nested values.
 test("Reject unsupported contact field types", () => {
 	assert.throws(() =>
 		contactSafeMergeCreateSnapshot(
@@ -246,7 +246,7 @@ test("Reject unsupported contact field types", () => {
 	);
 });
 
-//Display final test results.
+// Display final test results.
 console.log("\nContactSafeMergeSnapshot Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

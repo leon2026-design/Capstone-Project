@@ -11,14 +11,14 @@ const vm = require("node:vm");
 
 let uuidCounter = 0;
 
-//Create a shared Apps Script test environment.
+// Create a shared Apps Script test environment.
 const context = vm.createContext({
 	Utilities: {
 		getUuid: () => "test-uuid-" + (++uuidCounter)
 	}
 });
 
-//Load both modules.
+// Load both modules.
 for (const filename of [
 	"ContactSafeMerge.js",
 	"ContactMergeHistory.js"
@@ -46,7 +46,7 @@ const {
 	context
 );
 
-//Simulate a Google Sheets worksheet.
+// Simulate a Google Sheets worksheet.
 class MockSheet {
 	constructor(name, maxRows = 100) {
 		this.name = name;
@@ -121,7 +121,7 @@ class MockSheet {
 	}
 }
 
-//Simulate a Google Spreadsheet.
+// Simulate a Google Spreadsheet.
 class MockSpreadsheet {
 	constructor() {
 		this.sheets = new Map();
@@ -138,7 +138,7 @@ class MockSpreadsheet {
 	}
 }
 
-//Create the primary contact.
+// Create the primary contact.
 function makePrimary() {
 	return {
 		"Contact ID": "CT-001",
@@ -151,7 +151,7 @@ function makePrimary() {
 	};
 }
 
-//Create the duplicate contact.
+// Create the duplicate contact.
 function makeDuplicate() {
 	return {
 		"Contact ID": "CT-002",
@@ -164,7 +164,7 @@ function makeDuplicate() {
 	};
 }
 
-//Create an approved review record.
+// Create an approved review record.
 function makeReview() {
 	return {
 		"Match ID": "MATCH-001",
@@ -176,7 +176,7 @@ function makeReview() {
 	};
 }
 
-//Create and save a test backup.
+// Create and save a test backup.
 function createSavedBackup(ss) {
 	const snapshot = contactSafeMergeCreateSnapshot(
 		makePrimary(),
@@ -190,7 +190,7 @@ function createSavedBackup(ss) {
 let passed = 0;
 let failed = 0;
 
-//Run one test.
+// Run one test.
 function test(name, callback) {
 	try {
 		callback();
@@ -203,7 +203,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Read an existing backup.
+// Test 1: Read an existing backup.
 test("Read saved merge backup", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -218,7 +218,7 @@ test("Read saved merge backup", () => {
 	assert.equal(result.backupVerified, true);
 });
 
-//Test 2: Preserve contact identifiers.
+// Test 2: Preserve contact identifiers.
 test("Preserve both contact IDs", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -233,7 +233,7 @@ test("Preserve both contact IDs", () => {
 	assert.equal(result.matchId, "MATCH-001");
 });
 
-//Test 3: Restore original email information.
+// Test 3: Restore original email information.
 test("Read original email values", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -254,7 +254,7 @@ test("Read original email values", () => {
 	);
 });
 
-//Test 4: Restore station information.
+// Test 4: Restore station information.
 test("Read original station values", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -275,7 +275,7 @@ test("Read original station values", () => {
 	);
 });
 
-//Test 5: Preserve sources and row positions.
+// Test 5: Preserve sources and row positions.
 test("Read sources and original row positions", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -291,7 +291,7 @@ test("Read sources and original row positions", () => {
 	assert.equal(result.duplicateBefore.sheetRow, 5);
 });
 
-//Test 6: Preserve backup status.
+// Test 6: Preserve backup status.
 test("Read BACKUP_SAVED status", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -305,7 +305,7 @@ test("Read BACKUP_SAVED status", () => {
 	assert.equal(result.reviewer, "Test Reviewer");
 });
 
-//Test 7: Recognize a merged record.
+// Test 7: Recognize a merged record.
 test("Recognize MERGED status", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -321,7 +321,7 @@ test("Recognize MERGED status", () => {
 	assert.equal(result.status, "MERGED");
 });
 
-//Test 8: Recognize an undone record.
+// Test 8: Recognize an undone record.
 test("Recognize UNDONE status", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -337,7 +337,7 @@ test("Recognize UNDONE status", () => {
 	assert.equal(result.status, "UNDONE");
 });
 
-//Test 9: Reject an empty Merge ID.
+// Test 9: Reject an empty Merge ID.
 test("Reject missing Merge ID", () => {
 	const ss = new MockSpreadsheet();
 	createSavedBackup(ss);
@@ -351,7 +351,7 @@ test("Reject missing Merge ID", () => {
 	);
 });
 
-//Test 10: Reject unknown Merge IDs.
+// Test 10: Reject unknown Merge IDs.
 test("Reject unknown Merge ID", () => {
 	const ss = new MockSpreadsheet();
 	createSavedBackup(ss);
@@ -361,7 +361,7 @@ test("Reject unknown Merge ID", () => {
 	);
 });
 
-//Test 11: Reject an empty history sheet.
+// Test 11: Reject an empty history sheet.
 test("Reject history with no backups", () => {
 	const ss = new MockSpreadsheet();
 	contactMergeHistoryEnsureSheet(ss);
@@ -371,7 +371,7 @@ test("Reject history with no backups", () => {
 	);
 });
 
-//Test 12: Reject duplicate Merge IDs.
+// Test 12: Reject duplicate Merge IDs.
 test("Reject duplicate Merge IDs", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -384,7 +384,7 @@ test("Reject duplicate Merge IDs", () => {
 	);
 });
 
-//Test 13: Reject unexpected merge status.
+// Test 13: Reject unexpected merge status.
 test("Reject invalid merge status", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -397,7 +397,7 @@ test("Reject invalid merge status", () => {
 	);
 });
 
-//Test 14: Reject missing or corrupted JSON.
+// Test 14: Reject missing or corrupted JSON.
 test("Reject missing or invalid snapshots", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -428,7 +428,7 @@ test("Reject missing or invalid snapshots", () => {
 	sheet.rows[1][8] = originalDuplicate;
 });
 
-//Test 15: Reject mismatched contact IDs.
+// Test 15: Reject mismatched contact IDs.
 test("Reject backup with incorrect contact IDs", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -445,7 +445,7 @@ test("Reject backup with incorrect contact IDs", () => {
 	);
 });
 
-//Test 16: Read without modifying stored data.
+// Test 16: Read without modifying stored data.
 test("Do not modify history while reading", () => {
 	const ss = new MockSpreadsheet();
 	const saved = createSavedBackup(ss);
@@ -462,7 +462,7 @@ test("Do not modify history while reading", () => {
 	assert.equal(JSON.stringify(sheet.rows), before);
 });
 
-//Display final test results.
+// Display final test results.
 console.log("\nContactMergeHistoryRead Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

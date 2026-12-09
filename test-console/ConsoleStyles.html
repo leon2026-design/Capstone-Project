@@ -166,6 +166,8 @@
   #jobs summary .tag { margin-left: 12px }
   pre { white-space: pre-wrap; font-size: 13px }
   @keyframes enter { from { opacity: 0; transform: translateY(3px) } }
+
+  /* Move navigation above the content when the persistent sidebar no longer fits. */
   @media (max-width: 1023px) {
     aside { position: static; width: auto; border: 0; border-bottom: 1px solid var(--edge); padding: 16px 24px }
     .brand { display: flex; justify-content: space-between; align-items: center; padding: 0 }
@@ -176,6 +178,8 @@
     nav.open { display: flex }
     main { margin: 0; padding: 32px 24px }
   }
+
+  /* Narrow tables stack each record vertically and use data-label for its field names. */
   @media (max-width: 767px) {
     aside, .panel, .folds > details { padding: 16px }
     main { padding: 24px 16px 48px }

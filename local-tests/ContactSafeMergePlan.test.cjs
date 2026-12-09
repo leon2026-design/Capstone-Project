@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load ContactSafeMerge.js.
+// Load ContactSafeMerge.js.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -23,7 +23,7 @@ const contactSafeMergePreparePlan = vm.runInContext(
 	context
 );
 
-//Create the primary contact.
+// Create the primary contact.
 function makePrimary(overrides = {}) {
 	return {
 		"Contact ID": "CT-001",
@@ -45,7 +45,7 @@ function makePrimary(overrides = {}) {
 	};
 }
 
-//Create the duplicate contact.
+// Create the duplicate contact.
 function makeDuplicate(overrides = {}) {
 	return makePrimary({
 		"Contact ID": "CT-002",
@@ -54,7 +54,7 @@ function makeDuplicate(overrides = {}) {
 	});
 }
 
-//Create a mock verified backup.
+// Create a mock verified backup.
 function makeBackup(primary, duplicate, overrides = {}) {
 	return {
 		mergeId: "MG-001",
@@ -68,7 +68,7 @@ function makeBackup(primary, duplicate, overrides = {}) {
 	};
 }
 
-//Prepare a plan for test contacts.
+// Prepare a plan for test contacts.
 function makePlan(primaryOverrides = {}, duplicateOverrides = {}) {
 	const primary = makePrimary(primaryOverrides);
 	const duplicate = makeDuplicate(duplicateOverrides);
@@ -84,7 +84,7 @@ function makePlan(primaryOverrides = {}, duplicateOverrides = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run one test.
+// Run one test.
 function test(name, callback) {
 	try {
 		callback();
@@ -97,7 +97,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Prepare a basic merge plan.
+// Test 1: Prepare a basic merge plan.
 test("Prepare a basic merge plan", () => {
 	const plan = makePlan();
 
@@ -107,7 +107,7 @@ test("Prepare a basic merge plan", () => {
 	assert.equal(plan.mergedContact["Contact ID"], "CT-001");
 });
 
-//Test 2: Keep every plan subject to manual approval.
+// Test 2: Keep every plan subject to manual approval.
 test("Always require manual merge approval", () => {
 	const plan = makePlan();
 
@@ -115,7 +115,7 @@ test("Always require manual merge approval", () => {
 	assert.equal(plan.readyForDataWrite, false);
 });
 
-//Test 3: Accept a preview without field blockers.
+// Test 3: Accept a preview without field blockers.
 test("Prepare plan with no field blockers", () => {
 	const plan = makePlan();
 
@@ -124,7 +124,7 @@ test("Prepare plan with no field blockers", () => {
 	assert.equal(plan.readyForDataWrite, false);
 });
 
-//Test 4: Flag a new email.
+// Test 4: Flag a new email.
 test("Require approval for new email", () => {
 	const plan = makePlan(
 		{},
@@ -142,7 +142,7 @@ test("Require approval for new email", () => {
 	));
 });
 
-//Test 5: Flag a new phone number.
+// Test 5: Flag a new phone number.
 test("Require approval for new phone", () => {
 	const plan = makePlan(
 		{},
@@ -157,7 +157,7 @@ test("Require approval for new phone", () => {
 	assert.equal(plan.hasBlockers, true);
 });
 
-//Test 6: Flag a new station.
+// Test 6: Flag a new station.
 test("Require approval for new station", () => {
 	const plan = makePlan(
 		{},
@@ -175,7 +175,7 @@ test("Require approval for new station", () => {
 	));
 });
 
-//Test 7: Flag all three important contact fields.
+// Test 7: Flag all three important contact fields.
 test("Require approval for multiple contact changes", () => {
 	const plan = makePlan(
 		{},
@@ -194,7 +194,7 @@ test("Require approval for multiple contact changes", () => {
 	));
 });
 
-//Test 8: Detect a conflicting city.
+// Test 8: Detect a conflicting city.
 test("Detect unresolved city conflict", () => {
 	const plan = makePlan(
 		{},
@@ -211,7 +211,7 @@ test("Detect unresolved city conflict", () => {
 	));
 });
 
-//Test 9: Detect a conflicting name.
+// Test 9: Detect a conflicting name.
 test("Detect unresolved name conflict", () => {
 	const plan = makePlan(
 		{},
@@ -229,7 +229,7 @@ test("Detect unresolved name conflict", () => {
 	));
 });
 
-//Test 10: Detect different kinds of blockers.
+// Test 10: Detect different kinds of blockers.
 test("Record conflicting fields and approval blockers", () => {
 	const plan = makePlan(
 		{},
@@ -258,7 +258,7 @@ test("Record conflicting fields and approval blockers", () => {
 	);
 });
 
-//Test 11: Preserve multiple sources.
+// Test 11: Preserve multiple sources.
 test("Preserve multiple contact sources", () => {
 	const plan = makePlan(
 		{},
@@ -273,7 +273,7 @@ test("Preserve multiple contact sources", () => {
 	assert.equal(plan.hasBlockers, false);
 });
 
-//Test 12: Preserve multiple social accounts.
+// Test 12: Preserve multiple social accounts.
 test("Preserve multiple social accounts", () => {
 	const plan = makePlan(
 		{},
@@ -286,7 +286,7 @@ test("Preserve multiple social accounts", () => {
 	);
 });
 
-//Test 13: Reject changed primary contact data.
+// Test 13: Reject changed primary contact data.
 test("Reject changed primary contact after backup", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -303,7 +303,7 @@ test("Reject changed primary contact after backup", () => {
 	);
 });
 
-//Test 14: Reject changed duplicate contact data.
+// Test 14: Reject changed duplicate contact data.
 test("Reject changed duplicate contact after backup", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -320,7 +320,7 @@ test("Reject changed duplicate contact after backup", () => {
 	);
 });
 
-//Test 15: Reject unverified or invalid backup states.
+// Test 15: Reject unverified or invalid backup states.
 test("Reject backups not ready for merge", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -341,7 +341,7 @@ test("Reject backups not ready for merge", () => {
 	}
 });
 
-//Test 16: Do not modify the original records.
+// Test 16: Do not modify the original records.
 test("Do not mutate contact or backup data", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate({
@@ -368,7 +368,7 @@ test("Do not mutate contact or backup data", () => {
 	assert.equal(plan.readyForDataWrite, false);
 });
 
-//Display final results.
+// Display final results.
 console.log("\nContactSafeMergePlan Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

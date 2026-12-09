@@ -190,7 +190,7 @@ function mpegLayer3FrameLength(bytes: Buffer, offset: number): number | null {
   return offset + length <= bytes.length ? length : null;
 }
 
-/** Removes ID3 wrappers and compares the complete, parsed MPEG Layer III frame stream. */
+/** Extracts the complete MPEG Layer III frame stream so callers can compare audio before and after tagging. */
 export function extractMpegAudioPayload(bytes: Buffer): Buffer {
   const start = id3v2End(bytes);
   let end = bytes.length;

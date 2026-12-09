@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load the Apps Script code.
+// Load the Apps Script code.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -28,7 +28,7 @@ const {
 	context
 );
 
-//Create a sample contact.
+// Create a sample contact.
 function makeContact(overrides = {}) {
 	return {
 		"Contact ID": "CT-001",
@@ -50,7 +50,7 @@ function makeContact(overrides = {}) {
 	};
 }
 
-//Create a second contact.
+// Create a second contact.
 function makeDuplicate(overrides = {}) {
 	return makeContact({
 		"Contact ID": "CT-002",
@@ -62,7 +62,7 @@ function makeDuplicate(overrides = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run one test.
+// Run one test.
 function test(name, callback) {
 	try {
 		callback();
@@ -75,7 +75,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Keep the primary Contact ID.
+// Test 1: Keep the primary Contact ID.
 test("Preserve primary Contact ID", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -87,7 +87,7 @@ test("Preserve primary Contact ID", () => {
 	assert.equal(result.mergedContact["Contact ID"], "CT-001");
 });
 
-//Test 2: Combine different email addresses.
+// Test 2: Combine different email addresses.
 test("Preserve multiple email addresses", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -104,7 +104,7 @@ test("Preserve multiple email addresses", () => {
 	assert.ok(result.reviewFields.includes("Email"));
 });
 
-//Test 3: Combine different phone numbers.
+// Test 3: Combine different phone numbers.
 test("Preserve multiple phone numbers", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -121,7 +121,7 @@ test("Preserve multiple phone numbers", () => {
 	assert.ok(result.reviewFields.includes("Phone"));
 });
 
-//Test 4: Preserve multiple stations.
+// Test 4: Preserve multiple stations.
 test("Preserve multiple stations", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -140,7 +140,7 @@ test("Preserve multiple stations", () => {
 	);
 });
 
-//Test 5: Preserve multiple social accounts.
+// Test 5: Preserve multiple social accounts.
 test("Preserve multiple social accounts", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -155,7 +155,7 @@ test("Preserve multiple social accounts", () => {
 	);
 });
 
-//Test 6: Preserve all sources.
+// Test 6: Preserve all sources.
 test("Preserve multiple sources", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -170,7 +170,7 @@ test("Preserve multiple sources", () => {
 	);
 });
 
-//Test 7: Remove repeated email addresses.
+// Test 7: Remove repeated email addresses.
 test("Remove duplicate email values", () => {
 	const result = contactSafeMergePreview(
 		makeContact({
@@ -187,7 +187,7 @@ test("Remove duplicate email values", () => {
 	);
 });
 
-//Test 8: Ignore case when removing duplicates.
+// Test 8: Ignore case when removing duplicates.
 test("Deduplicate values case insensitively", () => {
 	const result = contactSafeMergeUniqueValues(
 		"Alex@Example.com",
@@ -197,7 +197,7 @@ test("Deduplicate values case insensitively", () => {
 	assert.equal(result, "Alex@Example.com");
 });
 
-//Test 9: Trim spaces around multiline values.
+// Test 9: Trim spaces around multiline values.
 test("Normalize multiline values", () => {
 	const result = contactSafeMergeSplitValues(
 		" first@example.com \n\n second@example.com "
@@ -208,7 +208,7 @@ test("Normalize multiline values", () => {
 	assert.equal(result[1], "second@example.com");
 });
 
-//Test 10: Detect conflicting cities.
+// Test 10: Detect conflicting cities.
 test("Detect city conflicts", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -225,7 +225,7 @@ test("Detect city conflicts", () => {
 	assert.equal(result.hasUnresolvedConflicts, true);
 });
 
-//Test 11: Detect conflicting names.
+// Test 11: Detect conflicting names.
 test("Detect name conflicts", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -246,7 +246,7 @@ test("Detect name conflicts", () => {
 	);
 });
 
-//Test 12: Detect multiple conflicts.
+// Test 12: Detect multiple conflicts.
 test("Record multiple field conflicts", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -261,7 +261,7 @@ test("Record multiple field conflicts", () => {
 	assert.equal(result.hasUnresolvedConflicts, true);
 });
 
-//Test 13: Fill an empty field in the preview.
+// Test 13: Fill an empty field in the preview.
 test("Fill missing primary fields", () => {
 	const result = contactSafeMergePreview(
 		makeContact({
@@ -275,7 +275,7 @@ test("Fill missing primary fields", () => {
 	assert.equal(result.mergedContact.Role, "Radio DJ");
 });
 
-//Test 14: Detect new contact information.
+// Test 14: Detect new contact information.
 test("Flag new contact details for review", () => {
 	const result = contactSafeMergePreview(
 		makeContact({
@@ -298,7 +298,7 @@ test("Flag new contact details for review", () => {
 	assert.equal(result.reviewFields.length, 3);
 });
 
-//Test 15: Avoid unnecessary review field flags.
+// Test 15: Avoid unnecessary review field flags.
 test("Do not flag unchanged contact details", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -310,7 +310,7 @@ test("Do not flag unchanged contact details", () => {
 	assert.equal(result.hasUnresolvedConflicts, false);
 });
 
-//Test 16: Require manual review for every merge.
+// Test 16: Require manual review for every merge.
 test("Always require manual merge review", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -320,7 +320,7 @@ test("Always require manual merge review", () => {
 	assert.equal(result.requiresManualReview, true);
 });
 
-//Test 17: Preserve system fields.
+// Test 17: Preserve system fields.
 test("Preserve primary system fields", () => {
 	const result = contactSafeMergePreview(
 		makeContact(),
@@ -338,7 +338,7 @@ test("Preserve primary system fields", () => {
 	assert.equal(result.mergedContact.sheetRow, 4);
 });
 
-//Test 18: Do not modify either original contact.
+// Test 18: Do not modify either original contact.
 test("Do not mutate original contacts", () => {
 	const primary = makeContact();
 	const duplicate = makeDuplicate({
@@ -355,7 +355,7 @@ test("Do not mutate original contacts", () => {
 	assert.equal(JSON.stringify(duplicate), originalDuplicate);
 });
 
-//Test 19: Reject invalid contact records.
+// Test 19: Reject invalid contact records.
 test("Reject invalid contact inputs", () => {
 	assert.throws(() =>
 		contactSafeMergePreview(null, makeDuplicate())
@@ -381,7 +381,7 @@ test("Reject invalid contact inputs", () => {
 	);
 });
 
-//Test 20: Prevent self-merge.
+// Test 20: Prevent self-merge.
 test("Prevent merging the same contact", () => {
 	assert.throws(() =>
 		contactSafeMergePreview(
@@ -393,7 +393,7 @@ test("Prevent merging the same contact", () => {
 	);
 });
 
-//Display final results.
+// Display final results.
 console.log("\nContactSafeMerge Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

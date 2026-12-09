@@ -114,6 +114,8 @@
     mosQueueTest: fixtureJob,
     mosRunWorkflow: workflowId => ({workflowId, status: 'PASSED', metrics: {apiCalls: 0, resourceWrites: 0, inputEvents: 3, uniqueEvents: 2}})
   };
+
+  // Simulate the Apps Script callback chain and return a fresh copy of each response to the preview.
   function client(success, failure) {
     return new Proxy({}, {get(_, method) {
       if (method === 'withSuccessHandler') return callback => client(callback, failure);

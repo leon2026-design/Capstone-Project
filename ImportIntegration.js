@@ -1,5 +1,5 @@
-    //Connect imported campaign records to identity review and engagement linking.
-    //Run these functions only after ContactImporter releases its Script Lock.
+    // Connect imported campaign records to identity review and engagement linking.
+    // Run these functions only after ContactImporter releases its Script Lock.
 
     function importIntegrationText(value) {
         return String(value == null ? "" : value).trim();
@@ -126,7 +126,7 @@
         };
     }
 
-    //Queue uncertain import identities without automatically approving any link.
+    // Queue uncertain import identities without automatically approving any link.
     function importIntegrationSyncReviews(database) {
         const pending = djEngagementPendingReviews(database);
         const contacts = importIntegrationContacts(database);
@@ -135,7 +135,7 @@
         for (const record of pending) {
             const { observation, result } = importIntegrationReviewResult(record, contacts);
 
-            //Each writer manages its own lock; never call under ContactImporter lock.
+            // Each writer manages its own lock; never call under ContactImporter lock.
             djIdentitySaveReview(database, observation, result);
             summary.queued++;
             summary.socialProfiles += djSocialProfileSave(database, observation, result).length;
@@ -145,7 +145,7 @@
         return summary;
     }
 
-    //Apply only human-approved engagement links, preserving the original MA-04 data.
+    // Apply only human-approved engagement links, preserving the original MA-04 data.
     function importIntegrationApplyApproved(database, extraction) {
         const review = database.getSheetByName("DJ_Identity_Review");
         const summary = { approved: 0, linked: 0, alreadyLinked: 0 };
@@ -184,7 +184,7 @@
         return summary;
     }
 
-    //Manual Apps Script entry point for importing pending identity reviews.
+    // Manual Apps Script entry point for importing pending identity reviews.
     function importIntegrationSync() {
         const properties = PropertiesService.getScriptProperties();
         const databaseId = importIntegrationText(
@@ -198,7 +198,7 @@
         return importIntegrationSyncReviews(database);
     }
 
-    //Manual Apps Script entry point for approved engagement links.
+    // Manual Apps Script entry point for approved engagement links.
     function importIntegrationLinkApproved() {
         const properties = PropertiesService.getScriptProperties();
         const databaseId = importIntegrationText(

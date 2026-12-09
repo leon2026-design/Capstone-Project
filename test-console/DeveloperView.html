@@ -159,7 +159,9 @@ const developer = (() => {
 
   for (const id of Object.keys(suites)) {
     el(id).onclick = async () => {
-      const mode = el('mode').value, key = id + ':' + mode;
+      const mode = el('mode').value;
+      const key = id + ':' + mode;
+      // Reuse the request ID if the worker accepted the job but the browser missed its reply.
       if (!pending.has(key)) pending.set(key, crypto.randomUUID());
       sending.add(id);
       const restore = loading(el(id), 'Saving…');

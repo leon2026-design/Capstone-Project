@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load PotentialDuplicates.js.
+// Load PotentialDuplicates.js.
 const filePath = path.join(__dirname, "../PotentialDuplicates.js");
 const code = fs.readFileSync(filePath, "utf8");
 
@@ -20,7 +20,7 @@ vm.runInNewContext(code, context);
 const saveDuplicate = context.contactMatchSavePotentialDuplicate;
 const reviewDuplicate = context.contactMatchReviewDuplicate;
 
-//Create a mock Google Spreadsheet.
+// Create a mock Google Spreadsheet.
 function makeSpreadsheet() {
 	const sheets = {};
 
@@ -84,7 +84,7 @@ function makeSpreadsheet() {
 let passed = 0;
 let failed = 0;
 
-//Run a test and display the result.
+// Run a test and display the result.
 function test(name, fn) {
 	try {
 		fn();
@@ -97,7 +97,7 @@ function test(name, fn) {
 	}
 }
 
-//Create test contacts.
+// Create test contacts.
 const existing = {
 	"Contact ID": "CT-001",
 	"Name / DJ Alias": "Michael Johnson"
@@ -116,7 +116,7 @@ const matchResult = {
 
 const ss = makeSpreadsheet();
 
-//Test 1: Save a possible duplicate.
+// Test 1: Save a possible duplicate.
 test("Save possible duplicate", () => {
 	const matchId = saveDuplicate(
 		ss, existing, incoming, "ROW-001", matchResult
@@ -132,7 +132,7 @@ test("Save possible duplicate", () => {
 	assert.equal(sheet.rows[1][8], "Pending");
 });
 
-//Test 2: Check review sheet headers.
+// Test 2: Check review sheet headers.
 test("Review sheet headers", () => {
 	const sheet = ss.getSheetByName("Potential_Duplicates");
 
@@ -143,7 +143,7 @@ test("Review sheet headers", () => {
 	assert.equal(sheet.frozenRows, 1);
 });
 
-//Test 3: Do not create duplicate review records.
+// Test 3: Do not create duplicate review records.
 test("Prevent duplicate review records", () => {
 	const matchId = saveDuplicate(
 		ss, existing, incoming, "ROW-001", matchResult
@@ -155,7 +155,7 @@ test("Prevent duplicate review records", () => {
 	assert.equal(sheet.rows.length, 2);
 });
 
-//Test 4: Ignore exact matches.
+// Test 4: Ignore exact matches.
 test("Ignore exact matches", () => {
 	const result = saveDuplicate(
 		ss, existing, incoming, "ROW-002",
@@ -166,7 +166,7 @@ test("Ignore exact matches", () => {
 	assert.equal(ss.getSheetByName("Potential_Duplicates").rows.length, 2);
 });
 
-//Test 5: Reject missing record IDs.
+// Test 5: Reject missing record IDs.
 test("Reject missing record ID", () => {
 	assert.throws(() => {
 		saveDuplicate(
@@ -175,7 +175,7 @@ test("Reject missing record ID", () => {
 	}, /Missing contact ID or incoming record ID/);
 });
 
-//Test 6: Preserve previous review decisions.
+// Test 6: Preserve previous review decisions.
 test("Preserve previous review decision", () => {
 	const sheet = ss.getSheetByName("Potential_Duplicates");
 
@@ -190,10 +190,10 @@ test("Preserve previous review decision", () => {
 	assert.equal(sheet.rows[1][8], "Different Individuals");
 });
 
-//Create a separate spreadsheet for review tests.
+// Create a separate spreadsheet for review tests.
 const reviewSs = makeSpreadsheet();
 
-//Test 7: Confirm a duplicate and save reviewer information.
+// Test 7: Confirm a duplicate and save reviewer information.
 test("Confirm duplicate", () => {
 	const matchId = saveDuplicate(
 		reviewSs, existing, incoming, "ROW-101", matchResult
@@ -212,7 +212,7 @@ test("Confirm duplicate", () => {
 	assert.ok(!Number.isNaN(sheet.rows[1][10].getTime()));
 });
 
-//Test 8: Mark two contacts as different individuals.
+// Test 8: Mark two contacts as different individuals.
 test("Different individuals decision", () => {
 	const matchId = saveDuplicate(
 		reviewSs, existing, incoming, "ROW-102", matchResult
@@ -227,7 +227,7 @@ test("Different individuals decision", () => {
 	assert.equal(sheet.rows[2][8], "Different Individuals");
 });
 
-//Test 9: Mark a contact pair for further research.
+// Test 9: Mark a contact pair for further research.
 test("Needs further research decision", () => {
 	const matchId = saveDuplicate(
 		reviewSs, existing, incoming, "ROW-103", matchResult
@@ -242,7 +242,7 @@ test("Needs further research decision", () => {
 	assert.equal(sheet.rows[3][8], "Needs Further Research");
 });
 
-//Test 10: Reject an invalid review decision.
+// Test 10: Reject an invalid review decision.
 test("Reject invalid review decision", () => {
 	const matchId = saveDuplicate(
 		reviewSs, existing, incoming, "ROW-104", matchResult
@@ -255,7 +255,7 @@ test("Reject invalid review decision", () => {
 	}, /Invalid review decision/);
 });
 
-//Test 11: Do not overwrite a final review decision.
+// Test 11: Do not overwrite a final review decision.
 test("Prevent review decision overwrite", () => {
 	const sheet = reviewSs.getSheetByName("Potential_Duplicates");
 	const matchId = sheet.rows[1][0];
@@ -270,11 +270,11 @@ test("Prevent review decision overwrite", () => {
 	assert.equal(sheet.rows[1][9], "Wenhe");
 });
 
-//Test 12: Allow a final decision after further research.
+// Test 12: Allow a final decision after further research.
 test("Complete review after further research", () => {
 	const sheet = reviewSs.getSheetByName("Potential_Duplicates");
 
-	//ROW-103 was previously marked as Needs Further Research.
+	// ROW-103 was previously marked as Needs Further Research.
 	const matchId = sheet.rows[3][0];
 
 	const result = reviewDuplicate(
@@ -288,12 +288,12 @@ test("Complete review after further research", () => {
 	assert.equal(sheet.rows[3][8], "Confirm Duplicate");
 	assert.equal(sheet.rows[3][9], "Julian");
 
-	//Check the review date across VM contexts.
+	// Check the review date across VM contexts.
 	assert.ok(typeof sheet.rows[3][10]?.getTime === "function");
 	assert.ok(!Number.isNaN(sheet.rows[3][10].getTime()));
 });
 
-//Print the test summary.
+// Print the test summary.
 console.log("\n========== TEST RESULTS ==========");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

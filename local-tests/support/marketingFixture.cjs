@@ -119,7 +119,16 @@ function setup(extraFiles = []) {
   const properties = { SPREADSHEET_DATA_EXTRACTION: 'SOURCE', CONTACT_DATABASE_SPREADSHEET_ID: 'DATABASE',
     CONTACT_REPORT_TAB_IDS: '', GEMINI_API_KEY: 'LOCAL_ONLY', PARSER_INPUT_FOLDER: 'INPUT', PARSER_OUTPUT_FOLDER: 'OUTPUT' };
   const clock = { now: Date.parse('2026-11-07T12:00:00.000Z') };
-  class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [clock.now])); } static now() { return clock.now; } }
+  // Tests advance this clock to exercise lease expiry and retry timing without waiting.
+  class ClockDate extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [clock.now]));
+    }
+
+    static now() {
+      return clock.now;
+    }
+  }
   let locked = false;
   const context = {
     console: { log() {}, warn() {}, error() {} }, Date: ClockDate,

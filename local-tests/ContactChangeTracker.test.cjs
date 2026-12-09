@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load ContactChangeTracker.js.
+// Load ContactChangeTracker.js.
 const filePath = path.join(__dirname, "../ContactChangeTracker.js");
 const code = fs.readFileSync(filePath, "utf8");
 
@@ -16,7 +16,7 @@ const detectChanges = context.contactChangeDetectChanges;
 let passed = 0;
 let failed = 0;
 
-//Run a test and display the result.
+// Run a test and display the result.
 function test(name, fn) {
 	try {
 		fn();
@@ -29,21 +29,21 @@ function test(name, fn) {
 	}
 }
 
-//Test 1: Identical values should be unchanged.
+// Test 1: Identical values should be unchanged.
 test("Unchanged contact value", () => {
 	const result = compareValue("John Smith", "John Smith");
 
 	assert.equal(result, "UNCHANGED");
 });
 
-//Test 2: New information for an empty field.
+// Test 2: New information for an empty field.
 test("Newly populated field", () => {
 	const result = compareValue("", "6141234567");
 
 	assert.equal(result, "NEWLY_POPULATED");
 });
 
-//Test 3: Different values should be flagged.
+// Test 3: Different values should be flagged.
 test("Conflicting contact value", () => {
 	const result = compareValue(
 		"john@gmail.com",
@@ -53,14 +53,14 @@ test("Conflicting contact value", () => {
 	assert.equal(result, "CONFLICTING");
 });
 
-//Test 4: Empty incoming values should not replace data.
+// Test 4: Empty incoming values should not replace data.
 test("Ignore empty incoming value", () => {
 	const result = compareValue("John Smith", "");
 
 	assert.equal(result, "UNCHANGED");
 });
 
-//Test 5: Detect multiple contact changes.
+// Test 5: Detect multiple contact changes.
 test("Detect multiple field changes", () => {
 	const existing = {
 		"Name / DJ Alias": "John Smith",
@@ -87,7 +87,7 @@ test("Detect multiple field changes", () => {
 	assert.equal(changes[1].changeType, "NEWLY_POPULATED");
 });
 
-//Test 6: Detect changes without modifying original data.
+// Test 6: Detect changes without modifying original data.
 test("Preserve original contact data", () => {
 	const existing = {
 		Email: "john@gmail.com"
@@ -106,7 +106,7 @@ test("Preserve original contact data", () => {
 });
 
 
-//Test 7: Different formatting should not count as a change.
+// Test 7: Different formatting should not count as a change.
 test("Ignore formatting differences", () => {
 	const existing = {
 		Email: "John@Gmail.com",
@@ -124,7 +124,7 @@ test("Ignore formatting differences", () => {
 });
 
 
-//Test 8: An existing email should not be treated as a change.
+// Test 8: An existing email should not be treated as a change.
 test("Multiple email addresses", () => {
 	const existing = {
 		Email: "john@gmail.com\njohn@radio.com"
@@ -139,7 +139,7 @@ test("Multiple email addresses", () => {
 	assert.equal(changes.length, 0);
 });
 
-//Test 9: Existing social accounts should not be treated as changes.
+// Test 9: Existing social accounts should not be treated as changes.
 test("Multiple social accounts", () => {
 	const existing = {
 		"Social Accounts": "instagram.com/djexample\nfacebook.com/djexample"
@@ -154,7 +154,7 @@ test("Multiple social accounts", () => {
 	assert.equal(changes.length, 0);
 });
 
-//Test 10: Existing phone numbers should not be treated as changes.
+// Test 10: Existing phone numbers should not be treated as changes.
 test("Multiple phone numbers", () => {
 	const existing = {
 		Phone: "6141234567\n7405558888"
@@ -169,7 +169,7 @@ test("Multiple phone numbers", () => {
 	assert.equal(changes.length, 0);
 });
 
-//Test 11: A different station may indicate outdated information.
+// Test 11: A different station may indicate outdated information.
 test("Potentially outdated station", () => {
 	const existing = {
 		"Name / DJ Alias": "John Smith",
@@ -189,11 +189,11 @@ test("Potentially outdated station", () => {
 	assert.equal(changes[0].previousValue, "WXYZ");
 	assert.equal(changes[0].proposedValue, "KABC");
 
-	//Keep the original station information.
+	// Keep the original station information.
 	assert.equal(existing["Station / Venue / Organization"], "WXYZ");
 });
 
-//Print the test summary.
+// Print the test summary.
 console.log("\n========== TEST RESULTS ==========");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);
