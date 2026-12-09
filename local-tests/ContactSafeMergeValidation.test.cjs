@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load ContactSafeMerge.js.
+// Load ContactSafeMerge.js.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -23,7 +23,7 @@ const contactSafeMergeVerifyCurrentData = vm.runInContext(
 	context
 );
 
-//Create a primary contact.
+// Create a primary contact.
 function makePrimary(overrides = {}) {
 	return {
 		"Contact ID": "CT-001",
@@ -40,7 +40,7 @@ function makePrimary(overrides = {}) {
 	};
 }
 
-//Create a duplicate contact.
+// Create a duplicate contact.
 function makeDuplicate(overrides = {}) {
 	return {
 		"Contact ID": "CT-002",
@@ -57,7 +57,7 @@ function makeDuplicate(overrides = {}) {
 	};
 }
 
-//Create a verified backup for testing.
+// Create a verified backup for testing.
 function makeBackup(primary, duplicate, overrides = {}) {
 	return {
 		mergeId: "MG-001",
@@ -74,7 +74,7 @@ function makeBackup(primary, duplicate, overrides = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run one test.
+// Run one test.
 function test(name, callback) {
 	try {
 		callback();
@@ -87,7 +87,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Accept unchanged contacts.
+// Test 1: Accept unchanged contacts.
 test("Accept unchanged contact records", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -104,7 +104,7 @@ test("Accept unchanged contact records", () => {
 	assert.equal(result.duplicateContactId, "CT-002");
 });
 
-//Test 2: Reject modified primary email.
+// Test 2: Reject modified primary email.
 test("Reject changed primary email", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -122,7 +122,7 @@ test("Reject changed primary email", () => {
 	);
 });
 
-//Test 3: Reject modified duplicate email.
+// Test 3: Reject modified duplicate email.
 test("Reject changed duplicate email", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -139,7 +139,7 @@ test("Reject changed duplicate email", () => {
 	);
 });
 
-//Test 4: Reject modified phone.
+// Test 4: Reject modified phone.
 test("Reject changed phone number", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -156,7 +156,7 @@ test("Reject changed phone number", () => {
 	);
 });
 
-//Test 5: Reject modified station.
+// Test 5: Reject modified station.
 test("Reject changed station information", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -173,7 +173,7 @@ test("Reject changed station information", () => {
 	);
 });
 
-//Test 6: Reject modified sources.
+// Test 6: Reject modified sources.
 test("Reject changed source information", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -190,7 +190,7 @@ test("Reject changed source information", () => {
 	);
 });
 
-//Test 7: Reject modified review status.
+// Test 7: Reject modified review status.
 test("Reject changed review status", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -207,7 +207,7 @@ test("Reject changed review status", () => {
 	);
 });
 
-//Test 8: Reject modified Last Updated.
+// Test 8: Reject modified Last Updated.
 test("Reject changed Last Updated value", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -224,7 +224,7 @@ test("Reject changed Last Updated value", () => {
 	);
 });
 
-//Test 9: Ignore changed sheet positions.
+// Test 9: Ignore changed sheet positions.
 test("Allow sheet row position changes", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -242,7 +242,7 @@ test("Allow sheet row position changes", () => {
 	assert.equal(result.unchanged, true);
 });
 
-//Test 10: Reject incorrect contact IDs.
+// Test 10: Reject incorrect contact IDs.
 test("Reject mismatched contact IDs", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -265,7 +265,7 @@ test("Reject mismatched contact IDs", () => {
 	);
 });
 
-//Test 11: Reject missing or unverified backup.
+// Test 11: Reject missing or unverified backup.
 test("Require verified backup", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -289,7 +289,7 @@ test("Require verified backup", () => {
 	);
 });
 
-//Test 12: Reject invalid merge status.
+// Test 12: Reject invalid merge status.
 test("Reject backups not ready for merge", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -305,7 +305,7 @@ test("Reject backups not ready for merge", () => {
 	}
 });
 
-//Test 13: Reject missing current records.
+// Test 13: Reject missing current records.
 test("Reject invalid current contact records", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -328,7 +328,7 @@ test("Reject invalid current contact records", () => {
 	);
 });
 
-//Test 14: Reject added or removed fields.
+// Test 14: Reject added or removed fields.
 test("Reject changed contact field structure", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -356,7 +356,7 @@ test("Reject changed contact field structure", () => {
 	);
 });
 
-//Test 15: Preserve original data.
+// Test 15: Preserve original data.
 test("Do not modify contact records", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -377,7 +377,7 @@ test("Do not modify contact records", () => {
 	assert.equal(JSON.stringify(backup), beforeBackup);
 });
 
-//Test 16: Detect date serialization differences.
+// Test 16: Detect date serialization differences.
 test("Handle equivalent Date and ISO backup values", () => {
 	const date = new Date("2026-11-04T18:00:00.000Z");
 
@@ -387,7 +387,7 @@ test("Handle equivalent Date and ISO backup values", () => {
 
 	const duplicate = makeDuplicate();
 
-	//Simulate JSON serialization in Merge_History.
+	// Simulate JSON serialization in Merge_History.
 	const savedPrimary = JSON.parse(JSON.stringify(primary));
 
 	const backup = makeBackup(primary, duplicate, {
@@ -403,7 +403,7 @@ test("Handle equivalent Date and ISO backup values", () => {
 	assert.equal(result.unchanged, true);
 });
 
-//Display final results.
+// Display final results.
 console.log("\nContactSafeMergeValidation Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

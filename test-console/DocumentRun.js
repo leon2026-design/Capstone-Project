@@ -130,6 +130,8 @@ function mosDocumentJobs_(ctx) {
   if (!s || s.getLastRow() < 2) return [];
   return s.getDataRange().getDisplayValues().slice(1);
 }
+
+// Save eligibility once so later research batches use the same group of imported contacts.
 function mosDocumentFreeze_(ctx, s, ids) {
   const targets = djEnrichmentReadTargets(ctx.db).filter(t => t.contactId && djEnrichmentIdentity(t).usable);
   const eligible = new Set(targets.map(t => t.contactId));
@@ -331,7 +333,12 @@ function mosAdvanceDocument_(runId, pickupId) {
       if (s.state !== 'RUNNING') return null;
       if (s.lease) {
         if (s.lease.expiresAt > Date.now()) return null;
-        s.state = 'PAUSED'; s.code = 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME'; s.lease = null; mosDocumentSave_(s); return null;
+        // The lease records ownership. It cannot tell us whether a paid request completed.
+        s.state = 'PAUSED';
+        s.code = 'INTERRUPTED_BATCH_REVIEW_USAGE_BEFORE_RESUME';
+        s.lease = null;
+        mosDocumentSave_(s);
+        return null;
       }
       const file = mosDocumentInput_(ctx, s.documentId, s.phase === 'RESEARCH', s.scheduled);
       marketingCheckReportDigest_(marketingFullDigest_(file.getBlob().getBytes()), s.digest);
@@ -342,7 +349,13 @@ function mosAdvanceDocument_(runId, pickupId) {
         const pending = [...new Set(x.jobs.filter(j => ['QUEUED','PROCESSING'].includes(j[5]) && (!s.sharedBooks || x.eligible.includes(j[1]))).map(j => j[1]))];
         mosDocumentRequire_(s.sharedBooks || pending.length <= 5, 'OVERSIZED_PENDING_BATCH');
         const batch = pending.length ? pending.slice(0,5) : x.eligible.filter(id => !x.completed.includes(id)).slice(0,5);
-        if (!batch.length) { s.state = 'COMPLETE'; s.phase = 'COMPLETE'; s.code = 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED'; mosDocumentSave_(s); return null; }
+        if (!batch.length) {
+          s.state = 'COMPLETE';
+          s.phase = 'COMPLETE';
+          s.code = 'RESEARCH_COMPLETE_HUMAN_REVIEW_REQUIRED';
+          mosDocumentSave_(s);
+          return null;
+        }
         PropertiesService.getScriptProperties().setProperty('MA06_CONTACT_IDS', batch.join(','));
         s.batch = batch;
       }

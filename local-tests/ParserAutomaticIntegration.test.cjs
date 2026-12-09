@@ -68,8 +68,8 @@ function fixture(options = {}) {
         { filename: 'Parser.js' }
     );
 
-    //Only external PDF, Sheets writes and imported-module boundaries are mocked.
-    //parseUndefinedFile itself runs from the actual Parser.js file.
+    // Only external PDF, Sheets writes and imported-module boundaries are mocked.
+    // parseUndefinedFile itself runs from the actual Parser.js file.
     context.geminiParsePDFUndefined = () => {
         events.push('gemini');
         const rows = options.rows === undefined

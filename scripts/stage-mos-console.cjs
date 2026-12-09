@@ -38,6 +38,7 @@ function main() {
     throw new Error('Expected the existing owner-only MOS DEV document console manifest.');
   }
 
+  // Copy listed source files individually so the destination keeps its local deployment settings.
   const staged = new Map();
   for (const name of marketingFiles) staged.set(name, fs.readFileSync(path.join(root, name)));
   for (const name of consoleFiles) staged.set(name, fs.readFileSync(path.join(root, 'test-console', name)));

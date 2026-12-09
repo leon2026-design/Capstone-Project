@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load ContactSafeMerge.js.
+// Load ContactSafeMerge.js.
 const source = fs.readFileSync(
 	path.join(__dirname, "..", "ContactSafeMerge.js"),
 	"utf8"
@@ -23,7 +23,7 @@ const contactSafeMergeValidateApproval = vm.runInContext(
 	context
 );
 
-//Create the primary contact.
+// Create the primary contact.
 function makePrimary() {
 	return {
 		"Contact ID": "CT-001",
@@ -33,7 +33,7 @@ function makePrimary() {
 	};
 }
 
-//Create the duplicate contact.
+// Create the duplicate contact.
 function makeDuplicate() {
 	return {
 		"Contact ID": "CT-002",
@@ -43,7 +43,7 @@ function makeDuplicate() {
 	};
 }
 
-//Create a sample manual review record.
+// Create a sample manual review record.
 function makeReview(overrides = {}) {
 	return {
 		"Match ID": "MATCH-001",
@@ -59,7 +59,7 @@ function makeReview(overrides = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run one test.
+// Run one test.
 function test(name, callback) {
 	try {
 		callback();
@@ -72,7 +72,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Accept a confirmed duplicate.
+// Test 1: Accept a confirmed duplicate.
 test("Accept confirmed duplicate", () => {
 	const result = contactSafeMergeValidateApproval(
 		makePrimary(),
@@ -86,7 +86,7 @@ test("Accept confirmed duplicate", () => {
 	assert.equal(result.duplicateContactId, "CT-002");
 });
 
-//Test 2: Preserve reviewer information.
+// Test 2: Preserve reviewer information.
 test("Preserve reviewer details", () => {
 	const result = contactSafeMergeValidateApproval(
 		makePrimary(),
@@ -101,7 +101,7 @@ test("Preserve reviewer details", () => {
 	);
 });
 
-//Test 3: Reject missing review records.
+// Test 3: Reject missing review records.
 test("Reject missing review record", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -120,7 +120,7 @@ test("Reject missing review record", () => {
 	);
 });
 
-//Test 4: Reject missing Match ID.
+// Test 4: Reject missing Match ID.
 test("Reject missing Match ID", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -131,7 +131,7 @@ test("Reject missing Match ID", () => {
 	);
 });
 
-//Test 5: Reject incorrect primary Contact ID.
+// Test 5: Reject incorrect primary Contact ID.
 test("Reject mismatched primary ID", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -144,7 +144,7 @@ test("Reject mismatched primary ID", () => {
 	);
 });
 
-//Test 6: Reject incorrect duplicate Contact ID.
+// Test 6: Reject incorrect duplicate Contact ID.
 test("Reject mismatched duplicate ID", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -157,7 +157,7 @@ test("Reject mismatched duplicate ID", () => {
 	);
 });
 
-//Test 7: Reject pending decisions.
+// Test 7: Reject pending decisions.
 test("Reject pending review", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -170,7 +170,7 @@ test("Reject pending review", () => {
 	);
 });
 
-//Test 8: Reject different individuals.
+// Test 8: Reject different individuals.
 test("Reject different individuals", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -183,7 +183,7 @@ test("Reject different individuals", () => {
 	);
 });
 
-//Test 9: Reject changes needing further research.
+// Test 9: Reject changes needing further research.
 test("Reject incomplete review", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -196,7 +196,7 @@ test("Reject incomplete review", () => {
 	);
 });
 
-//Test 10: Require a human reviewer.
+// Test 10: Require a human reviewer.
 test("Reject missing reviewer", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -209,7 +209,7 @@ test("Reject missing reviewer", () => {
 	);
 });
 
-//Test 11: Require a valid review date.
+// Test 11: Require a valid review date.
 test("Reject missing or invalid review date", () => {
 	assert.throws(() =>
 		contactSafeMergeValidateApproval(
@@ -232,7 +232,7 @@ test("Reject missing or invalid review date", () => {
 	);
 });
 
-//Test 12: Preserve original records.
+// Test 12: Preserve original records.
 test("Do not modify contact or review records", () => {
 	const primary = makePrimary();
 	const duplicate = makeDuplicate();
@@ -253,7 +253,7 @@ test("Do not modify contact or review records", () => {
 	assert.equal(JSON.stringify(review), beforeReview);
 });
 
-//Display final results.
+// Display final results.
 console.log("\nContactSafeMergeApproval Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

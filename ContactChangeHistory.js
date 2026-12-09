@@ -16,12 +16,12 @@ const CONTACT_CHANGE_HISTORY_HEADERS = [
 	"Date Approved"
 ];
 
-//Convert a value into text.
+// Convert a value into text.
 function contactHistoryToText(value) {
 	return String(value == null ? "" : value).trim();
 }
 
-//Prevent imported text from being treated as a spreadsheet formula.
+// Prevent imported text from being treated as a spreadsheet formula.
 function contactHistorySafeValue(value) {
 	const text = contactHistoryToText(value);
 
@@ -32,7 +32,7 @@ function contactHistorySafeValue(value) {
 	return text;
 }
 
-//Create or validate the Change_History sheet.
+// Create or validate the Change_History sheet.
 function contactHistoryEnsureSheet(ss) {
 	if (!ss) {
 		throw new Error("Spreadsheet is required.");
@@ -40,12 +40,12 @@ function contactHistoryEnsureSheet(ss) {
 
 	let sheet = ss.getSheetByName(CONTACT_CHANGE_HISTORY_SHEET);
 
-	//Create the sheet if it does not exist.
+	// Create the sheet if it does not exist.
 	if (!sheet) {
 		sheet = ss.insertSheet(CONTACT_CHANGE_HISTORY_SHEET);
 	}
 
-	//Add headers to a new or empty sheet.
+	// Add headers to a new or empty sheet.
 	if (sheet.getLastRow() === 0) {
 		sheet.getRange(
 			1,
@@ -58,7 +58,7 @@ function contactHistoryEnsureSheet(ss) {
 		return sheet;
 	}
 
-	//Check the existing headers before writing.
+	// Check the existing headers before writing.
 	const actualHeaders = sheet.getRange(
 		1,
 		1,
@@ -77,17 +77,17 @@ function contactHistoryEnsureSheet(ss) {
 	return sheet;
 }
 
-//Build a key to detect repeated pending changes.
+// Build a key to detect repeated pending changes.
 function contactHistoryChangeKey(values) {
 	return JSON.stringify(values.map(contactHistoryToText));
 }
 
-//Save detected changes for manual review.
+// Save detected changes for manual review.
 function contactHistoryRecordChanges(ss, contactId, changes, source) {
 	const id = contactHistoryToText(contactId);
 	const sourceText = contactHistoryToText(source);
 
-	//Validate input before making any changes.
+	// Validate input before making any changes.
 	if (!id) {
 		throw new Error("Contact ID is required.");
 	}
@@ -103,7 +103,7 @@ function contactHistoryRecordChanges(ss, contactId, changes, source) {
 	const sheet = contactHistoryEnsureSheet(ss);
 	const existingKeys = new Set();
 
-	//Read existing pending changes.
+	// Read existing pending changes.
 	if (sheet.getLastRow() > 1) {
 		const existingRows = sheet.getRange(
 			2,
@@ -129,7 +129,7 @@ function contactHistoryRecordChanges(ss, contactId, changes, source) {
 			throw new Error("Each change must have a field.");
 		}
 
-		//Unchanged fields do not need review.
+		// Unchanged fields do not need review.
 		if (change.changeType === "UNCHANGED") {
 			continue;
 		}
@@ -149,7 +149,7 @@ function contactHistoryRecordChanges(ss, contactId, changes, source) {
 			sourceText
 		]);
 
-		//Do not add the same pending change twice.
+		// Do not add the same pending change twice.
 		if (existingKeys.has(key)) {
 			continue;
 		}
@@ -168,7 +168,7 @@ function contactHistoryRecordChanges(ss, contactId, changes, source) {
 		]);
 	}
 
-	//Write all new changes together.
+	// Write all new changes together.
 	if (newRows.length > 0) {
 		const startRow = sheet.getLastRow() + 1;
 		const requiredLastRow = startRow + newRows.length - 1;
@@ -203,34 +203,34 @@ function contactHistoryReviewChange(ss, rowNumber, decision) {
 		"Needs Further Research"
 	];
 
-	//Validate the review decision.
+	// Validate the review decision.
 	if (!allowedDecisions.includes(decision)) {
 		throw new Error("Invalid review decision.");
 	}
 
 	const sheet = contactHistoryEnsureSheet(ss);
 
-	//Check that the row exists and is not the header.
+	// Check that the row exists and is not the header.
 	if (!Number.isInteger(rowNumber) ||
 		rowNumber < 2 ||
 		rowNumber > sheet.getLastRow()) {
 		throw new Error("Invalid history row number.");
 	}
 
-	//Read the current review status.
+	// Read the current review status.
 	const statusCell = sheet.getRange(rowNumber, 7);
 	const currentStatus = statusCell.getDisplayValues()[0][0];
 
-	//Only pending or research records can be reviewed.
+	// Only pending or research records can be reviewed.
 	if (currentStatus !== "Pending" &&
 		currentStatus !== "Needs Further Research") {
 		throw new Error("This change cannot be reviewed again.");
 	}
 
-	//Save the manual review decision.
+	// Save the manual review decision.
 	statusCell.setValue(decision);
 
-	//Record the approval date only for approved changes.
+	// Record the approval date only for approved changes.
 	if (decision === "Approved") {
 		sheet.getRange(rowNumber, 8).setValue(new Date());
 	}

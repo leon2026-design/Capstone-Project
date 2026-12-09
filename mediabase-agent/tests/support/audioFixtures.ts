@@ -21,6 +21,7 @@ function id3TextFrame(id: string, text: string, version: 3 | 4): Buffer {
 export function buildId3Frame(id: string, body: Buffer, version: 3 | 4 = 3): Buffer {
   const header = Buffer.alloc(10);
   header.write(id, 0, "latin1");
+  // ID3v2.4 stores frame length in seven bits per byte. ID3v2.3 uses a regular 32-bit length.
   if (version === 4) syncSafe(body.length).copy(header, 4);
   else header.writeUInt32BE(body.length, 4);
   return Buffer.concat([header, body]);

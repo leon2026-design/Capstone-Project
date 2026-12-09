@@ -5,7 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Audio / Mediabase — real audio intake</title>
 <link rel="stylesheet" href="/style.css">
-<script src="/form-fields.js" defer></script><script src="/form-flow.js" defer></script><script src="/review.js" defer></script><script src="/app.js" defer></script>
+<!-- Deferred scripts run in this order so the intake app can connect its review and form handlers. -->
+<script src="/form-fields.js" defer></script>
+<script src="/form-flow.js" defer></script>
+<script src="/review.js" defer></script>
+<script src="/app.js" defer></script>
 </head>
 <body data-session="__INTAKE_TOKEN__" data-max-bytes="__MAX_FILE_BYTES__">
 <a class="skip-link" href="#main-content">Skip to content</a>

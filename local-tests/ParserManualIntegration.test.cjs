@@ -131,8 +131,8 @@ function fixture(options = {}) {
         );
     }
 
-    //Run the actual manual entry point from Parser.js.
-    //Mock only external importer and MA-05 sync boundaries.
+    // Run the actual manual entry point from Parser.js.
+    // Mock only external importer and MA-05 sync boundaries.
     context.importReportContacts = ids => {
         events.push('MA04');
         importedIds.push(...ids);

@@ -96,19 +96,13 @@ function processCsvFiles(folder, targetFolder) {
   while (csvFiles.hasNext()) {
     const file = csvFiles.next();
     const fileName = file.getName().replace(/\.csv$/i, "");
-    
-    // Parse the CSV content
+
     const csvData = Utilities.parseCsv(file.getBlob().getDataAsString());
-    
+
     if (csvData.length > 0) {
       let sheet = ss.getSheetByName(fileName);
-      
-      // If sheet exists, maybe clear it or just create a new one with a unique name
       if (sheet) {
-        // Option A: Clear existing (Uncomment if preferred)
-        // sheet.clear(); 
-        
-        // Option B: Create unique name (Standard approach)
+        // Preserve the earlier import when another CSV has the same name.
         sheet = ss.insertSheet(fileName + "_" + new Date().getTime());
       } else {
         sheet = ss.insertSheet(fileName);
@@ -323,15 +317,15 @@ function marketingFinalizeReport_(file, records, targetFolder, digest) {
   props.setProperty(checkpointKey, JSON.stringify({...checkpoint, state: "IMPORTED"}));
   marketingRememberContent_(file, sheet.getSheetId(), fullDigest);
 
-  //Move the PDF only after MA-04 import succeeds.
+  // Move the PDF only after MA-04 import succeeds.
   file.moveTo(targetFolder);
 
-  //Sync MA-05 after ContactImporter releases its Script Lock.
+  // Sync MA-05 after ContactImporter releases its Script Lock.
   try {
     const reviewStats = importIntegrationSync();
     console.log("MA-05 review sync: " + JSON.stringify(reviewStats));
   } catch (error) {
-    //Keep the imported PDF and allow a separate review sync retry.
+    // Keep the imported PDF and allow a separate review sync retry.
     console.error("MA-05 review sync failed: " + String(error));
   }
 
@@ -1336,12 +1330,12 @@ function convertDocxToPdf(fileId, docName, targetFolder) {
 
     SpreadsheetApp.flush();
 
-    //Sync MA-05 after the MA-04 import finishes.
+    // Sync MA-05 after the MA-04 import finishes.
     try {
       const reviewStats = importIntegrationSync();
       console.log("MA-05 review sync: " + JSON.stringify(reviewStats));
     } catch (error) {
-      //Keep the MA-04 import and allow a separate MA-05 sync retry.
+      // Keep the MA-04 import and allow a separate MA-05 sync retry.
       console.error("MA-05 review sync failed: " + String(error));
     }
 

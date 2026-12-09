@@ -26,12 +26,12 @@ const CONTACT_SAFE_MERGE_SYSTEM_FIELDS = [
 	"sheetRow"
 ];
 
-//Convert a contact field into text.
+// Convert a contact field into text.
 function contactSafeMergeText(value) {
 	return String(value == null ? "" : value).trim();
 }
 
-//Split a field containing multiple values.
+// Split a field containing multiple values.
 function contactSafeMergeSplitValues(value) {
 	return contactSafeMergeText(value)
 		.split(/\r?\n/)
@@ -39,7 +39,7 @@ function contactSafeMergeSplitValues(value) {
 		.filter(Boolean);
 }
 
-//Combine values without adding duplicates.
+// Combine values without adding duplicates.
 function contactSafeMergeUniqueValues(first, second) {
 	const values = [
 		...contactSafeMergeSplitValues(first),
@@ -63,7 +63,7 @@ function contactSafeMergeUniqueValues(first, second) {
 	return result.join("\n");
 }
 
-//Compare two text values.
+// Compare two text values.
 function contactSafeMergeSameValue(first, second) {
 	return contactSafeMergeText(first).toLowerCase() ===
 		contactSafeMergeText(second).toLowerCase();
@@ -74,7 +74,7 @@ function contactSafeMergeSameValue(first, second) {
  * This function does not modify Google Sheets.
  */
 function contactSafeMergePreview(primary, duplicate) {
-	//Validate the input records.
+	// Validate the input records.
 	if (!primary || typeof primary !== "object" || Array.isArray(primary)) {
 		throw new Error("Primary contact is required.");
 	}
@@ -86,29 +86,29 @@ function contactSafeMergePreview(primary, duplicate) {
 	const primaryId = contactSafeMergeText(primary["Contact ID"]);
 	const duplicateId = contactSafeMergeText(duplicate["Contact ID"]);
 
-	//Both records must have valid IDs.
+	// Both records must have valid IDs.
 	if (!primaryId || !duplicateId) {
 		throw new Error("Both contacts must have a Contact ID.");
 	}
 
-	//Prevent merging a contact with itself.
+	// Prevent merging a contact with itself.
 	if (primaryId === duplicateId) {
 		throw new Error("Cannot merge a contact with itself.");
 	}
 
-	//Preserve the primary contact ID.
+	// Preserve the primary contact ID.
 	const mergedContact = { ...primary };
 	const conflicts = [];
 	const reviewFields = [];
 
-	//Compare every field from both records.
+	// Compare every field from both records.
 	const allFields = new Set([
 		...Object.keys(primary),
 		...Object.keys(duplicate)
 	]);
 
 	for (const field of allFields) {
-		//Keep system fields unchanged.
+		// Keep system fields unchanged.
 		if (CONTACT_SAFE_MERGE_SYSTEM_FIELDS.includes(field)) {
 			continue;
 		}
@@ -116,7 +116,7 @@ function contactSafeMergePreview(primary, duplicate) {
 		const primaryValue = contactSafeMergeText(primary[field]);
 		const duplicateValue = contactSafeMergeText(duplicate[field]);
 
-		//Combine fields that can contain multiple values.
+		// Combine fields that can contain multiple values.
 		if (CONTACT_SAFE_MERGE_MULTI_FIELDS.includes(field)) {
 			const combinedValue = contactSafeMergeUniqueValues(
 				primaryValue,
@@ -125,7 +125,7 @@ function contactSafeMergePreview(primary, duplicate) {
 
 			mergedContact[field] = combinedValue;
 
-			//Flag contact details that require manual review.
+			// Flag contact details that require manual review.
 			if (CONTACT_SAFE_MERGE_REVIEW_FIELDS.includes(field) &&
 				!contactSafeMergeSameValue(primaryValue, combinedValue)) {
 				reviewFields.push(field);
@@ -134,13 +134,13 @@ function contactSafeMergePreview(primary, duplicate) {
 			continue;
 		}
 
-		//Fill empty fields in the preview.
+		// Fill empty fields in the preview.
 		if (!primaryValue && duplicateValue) {
 			mergedContact[field] = duplicateValue;
 			continue;
 		}
 
-		//Record conflicting information without overwriting it.
+		// Record conflicting information without overwriting it.
 		if (primaryValue && duplicateValue &&
 			!contactSafeMergeSameValue(primaryValue, duplicateValue)) {
 			conflicts.push({
@@ -167,10 +167,10 @@ function contactSafeMergePreview(primary, duplicate) {
  * This function does not modify Google Sheets.
  */
 function contactSafeMergeValidateApproval(primary, duplicate, reviewRecord) {
-	//Validate both contact records.
+	// Validate both contact records.
 	const preview = contactSafeMergePreview(primary, duplicate);
 
-	//Require a manual review record.
+	// Require a manual review record.
 	if (!reviewRecord ||
 		typeof reviewRecord !== "object" ||
 		Array.isArray(reviewRecord)) {
@@ -197,34 +197,34 @@ function contactSafeMergeValidateApproval(primary, duplicate, reviewRecord) {
 
 	const reviewDate = reviewRecord["Review Date"];
 
-	//Require a valid review record ID.
+	// Require a valid review record ID.
 	if (!matchId) {
 		throw new Error("Match ID is required.");
 	}
 
-	//Approval must belong to these exact contacts.
+	// Approval must belong to these exact contacts.
 	if (existingId !== preview.survivingContactId ||
 		incomingId !== preview.duplicateContactId) {
 		throw new Error("Approval does not match contact IDs.");
 	}
 
-	//Only confirmed duplicates can be merged.
+	// Only confirmed duplicates can be merged.
 	if (decision !== "Confirm Duplicate") {
 		throw new Error("Duplicate merge has not been approved.");
 	}
 
-	//Require an identified human reviewer.
+	// Require an identified human reviewer.
 	if (!reviewer) {
 		throw new Error("Reviewer is required.");
 	}
 
-	//Require a valid review date.
+	// Require a valid review date.
 	if (!reviewDate ||
 		!Number.isFinite(new Date(reviewDate).getTime())) {
 		throw new Error("Valid review date is required.");
 	}
 
-	//Return approval details without changing any records.
+	// Return approval details without changing any records.
 	return {
 		matchId: matchId,
 		primaryContactId: preview.survivingContactId,
@@ -240,14 +240,14 @@ function contactSafeMergeValidateApproval(primary, duplicate, reviewRecord) {
  * This function does not modify Google Sheets.
  */
 function contactSafeMergeCreateSnapshot(primary, duplicate, reviewRecord) {
-	//Validate the proposed merge approval.
+	// Validate the proposed merge approval.
 	const approval = contactSafeMergeValidateApproval(
 		primary,
 		duplicate,
 		reviewRecord
 	);
 
-	//Copy flat contact fields without sharing mutable values.
+	// Copy flat contact fields without sharing mutable values.
 	function copyContact(record) {
 		const copy = {};
 
@@ -267,7 +267,7 @@ function contactSafeMergeCreateSnapshot(primary, duplicate, reviewRecord) {
 		return copy;
 	}
 
-	//Keep independent copies of both original contacts.
+	// Keep independent copies of both original contacts.
 	const primaryBefore = copyContact(primary);
 	const duplicateBefore = copyContact(duplicate);
 
@@ -289,14 +289,14 @@ function contactSafeMergeCreateSnapshot(primary, duplicate, reviewRecord) {
  * This function does not modify Google Sheets.
  */
 function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplicate) {
-	//Require a verified saved backup.
+	// Require a verified saved backup.
 	if (!backup ||
 		backup.status !== "BACKUP_SAVED" ||
 		backup.backupVerified !== true) {
 		throw new Error("A verified saved backup is required.");
 	}
 
-	//Validate the current contacts.
+	// Validate the current contacts.
 	if (!currentPrimary || !currentDuplicate ||
 		typeof currentPrimary !== "object" ||
 		typeof currentDuplicate !== "object" ||
@@ -308,7 +308,7 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
 	const primaryId = contactSafeMergeText(currentPrimary["Contact ID"]);
 	const duplicateId = contactSafeMergeText(currentDuplicate["Contact ID"]);
 
-	//Confirm both contact IDs.
+	// Confirm both contact IDs.
 	if (!primaryId || !duplicateId ||
 		primaryId === duplicateId ||
 		primaryId !== backup.primaryContactId ||
@@ -316,7 +316,7 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
 		throw new Error("Current contact IDs do not match the backup.");
 	}
 
-	//Compare contact values without losing date information.
+	// Compare contact values without losing date information.
 	function comparableValue(value) {
 		if (Object.prototype.toString.call(value) === "[object Date]") {
 			if (!Number.isFinite(value.getTime())) {
@@ -334,7 +334,7 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
 		return value;
 	}
 
-	//Compare every saved field with the current record.
+	// Compare every saved field with the current record.
 	function verifyContact(original, current, contactId) {
 		if (!original || typeof original !== "object" ||
 			Array.isArray(original)) {
@@ -347,12 +347,12 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
 		]);
 
 		for (const field of fields) {
-			//Sheet row positions can change independently.
+			// Sheet row positions can change independently.
 			if (field === "sheetRow") {
 				continue;
 			}
 
-			//Require the same field structure.
+			// Require the same field structure.
 			if (!Object.prototype.hasOwnProperty.call(original, field) ||
 				!Object.prototype.hasOwnProperty.call(current, field)) {
 				throw new Error(
@@ -363,7 +363,7 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
 			const before = comparableValue(original[field]);
 			const now = comparableValue(current[field]);
 
-			//Stop if any contact value has changed.
+			// Stop if any contact value has changed.
 			if (before !== now) {
 				throw new Error(
 					"Contact changed since backup: " +
@@ -373,7 +373,7 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
 		}
 	}
 
-	//Verify both records independently.
+	// Verify both records independently.
 	verifyContact(
 		backup.primaryBefore,
 		currentPrimary,
@@ -398,14 +398,14 @@ function contactSafeMergeVerifyCurrentData(backup, currentPrimary, currentDuplic
  * This function does not modify Google Sheets.
  */
 function contactSafeMergePreparePlan(backup, currentPrimary, currentDuplicate) {
-	//Verify the saved data matches current records.
+	// Verify the saved data matches current records.
 	const validation = contactSafeMergeVerifyCurrentData(
 		backup,
 		currentPrimary,
 		currentDuplicate
 	);
 
-	//Build the proposed merge result.
+	// Build the proposed merge result.
 	const preview = contactSafeMergePreview(
 		currentPrimary,
 		currentDuplicate
@@ -413,7 +413,7 @@ function contactSafeMergePreparePlan(backup, currentPrimary, currentDuplicate) {
 
 	const blockers = [];
 
-	//Require review of conflicting fields.
+	// Require review of conflicting fields.
 	for (const conflict of preview.conflicts) {
 		blockers.push({
 			field: conflict.field,
@@ -423,7 +423,7 @@ function contactSafeMergePreparePlan(backup, currentPrimary, currentDuplicate) {
 		});
 	}
 
-	//Require approval for new contact information.
+	// Require approval for new contact information.
 	for (const field of preview.reviewFields) {
 		blockers.push({
 			field: field,
@@ -431,7 +431,7 @@ function contactSafeMergePreparePlan(backup, currentPrimary, currentDuplicate) {
 		});
 	}
 
-	//Return a plan without applying any changes.
+	// Return a plan without applying any changes.
 	return {
 		mergeId: contactSafeMergeText(backup.mergeId),
 		primaryContactId: validation.primaryContactId,
@@ -449,14 +449,14 @@ function contactSafeMergePreparePlan(backup, currentPrimary, currentDuplicate) {
  * This function does not modify Google Sheets.
  */
 function contactSafeMergeResolvePlan(backup, currentPrimary, currentDuplicate, decisions) {
-	//Rebuild and validate the merge plan.
+	// Rebuild and validate the merge plan.
 	const plan = contactSafeMergePreparePlan(
 		backup,
 		currentPrimary,
 		currentDuplicate
 	);
 
-	//Require a valid decisions object.
+	// Require a valid decisions object.
 	if (!decisions || typeof decisions !== "object" ||
 		Array.isArray(decisions)) {
 		throw new Error("Field review decisions are required.");
@@ -468,18 +468,18 @@ function contactSafeMergeResolvePlan(backup, currentPrimary, currentDuplicate, d
 		plan.blockers.map(blocker => blocker.field)
 	);
 
-	//Reject decisions for fields without blockers.
+	// Reject decisions for fields without blockers.
 	for (const field of Object.keys(decisions)) {
 		if (!requiredFields.has(field)) {
 			throw new Error("Unexpected field decision: " + field);
 		}
 	}
 
-	//Process each field requiring review.
+	// Process each field requiring review.
 	for (const blocker of plan.blockers) {
 		const field = blocker.field;
 
-		//Require an explicit decision for every blocker.
+		// Require an explicit decision for every blocker.
 		if (!Object.prototype.hasOwnProperty.call(decisions, field)) {
 			throw new Error("Missing field decision: " + field);
 		}
@@ -487,16 +487,16 @@ function contactSafeMergeResolvePlan(backup, currentPrimary, currentDuplicate, d
 		const decision = decisions[field];
 
 		if (blocker.reason === "FIELD_APPROVAL_REQUIRED") {
-			//Approve the combined value or keep the original.
+			// Approve the combined value or keep the original.
 			if (decision === "APPROVE") {
-				//Keep the proposed combined value.
+				// Keep the proposed combined value.
 			} else if (decision === "KEEP_PRIMARY") {
 				mergedContact[field] = currentPrimary[field] || "";
 			} else {
 				throw new Error("Invalid field approval decision: " + field);
 			}
 		} else if (blocker.reason === "UNRESOLVED_CONFLICT") {
-			//Choose one value for a conflicting field.
+			// Choose one value for a conflicting field.
 			if (decision === "KEEP_PRIMARY") {
 				mergedContact[field] = currentPrimary[field];
 			} else if (decision === "USE_DUPLICATE") {
@@ -514,7 +514,7 @@ function contactSafeMergeResolvePlan(backup, currentPrimary, currentDuplicate, d
 		});
 	}
 
-	//Return the resolved preview without authorizing a write.
+	// Return the resolved preview without authorizing a write.
 	return {
 		mergeId: plan.mergeId,
 		primaryContactId: plan.primaryContactId,
@@ -532,7 +532,7 @@ function contactSafeMergeResolvePlan(backup, currentPrimary, currentDuplicate, d
  * This function does not modify Google Sheets.
  */
 function contactSafeMergeReadMasterContact(ss, contactId) {
-	//Validate the spreadsheet and contact ID.
+	// Validate the spreadsheet and contact ID.
 	if (!ss) {
 		throw new Error("Spreadsheet is required.");
 	}
@@ -570,7 +570,7 @@ function contactSafeMergeReadMasterContact(ss, contactId) {
 		throw new Error("Master_Contacts has no headers.");
 	}
 
-	//Validate the expected database structure.
+	// Validate the expected database structure.
 	const actualHeaders = sheet.getRange(
 		1,
 		1,
@@ -587,7 +587,7 @@ function contactSafeMergeReadMasterContact(ss, contactId) {
 		throw new Error("Contact not found.");
 	}
 
-	//Read existing contacts without changing them.
+	// Read existing contacts without changing them.
 	const rows = sheet.getRange(
 		2,
 		1,
@@ -606,7 +606,7 @@ function contactSafeMergeReadMasterContact(ss, contactId) {
 		}
 	}
 
-	//Prevent missing or duplicated Contact IDs.
+	// Prevent missing or duplicated Contact IDs.
 	if (matches.length !== 1) {
 		throw new Error("Expected exactly one matching Contact ID.");
 	}
@@ -615,7 +615,7 @@ function contactSafeMergeReadMasterContact(ss, contactId) {
 		sheetRow: matches[0].rowNumber
 	};
 
-	//Build the contact record using verified headers.
+	// Build the contact record using verified headers.
 	for (let index = 0; index < headers.length; index++) {
 		contact[headers[index]] = matches[0].values[index];
 	}
@@ -629,14 +629,14 @@ function contactSafeMergeReadMasterContact(ss, contactId) {
  * Do not run on production data before Undo and integration tests.
  */
 function contactSafeMergeApplyApproved(ss, mergeId) {
-	//Validate the request.
+	// Validate the request.
 	const id = contactSafeMergeText(mergeId);
 
 	if (!ss || !id) {
 		throw new Error("Spreadsheet and Merge ID are required.");
 	}
 
-	//Prevent overlapping merge operations.
+	// Prevent overlapping merge operations.
 	const lock = LockService.getScriptLock();
 
 	if (!lock.tryLock(30000)) {
@@ -644,7 +644,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 	}
 
 	try {
-		//Read the persisted backup.
+		// Read the persisted backup.
 		const backup = contactMergeHistoryReadBackup(ss, id);
 
 		if (!backup ||
@@ -671,7 +671,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			? djMergeReadyForApply(ss, id, primaryId, duplicateId)
 			: (contactSafeMergeCheckCampaignHistory(ss, [primaryId, duplicateId]), null);
 
-		//Read the current database records.
+		// Read the current database records.
 		const primary = contactSafeMergeReadMasterContact(
 			ss,
 			primaryId
@@ -682,21 +682,21 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			duplicateId
 		);
 
-		//Reject stale contact information.
+		// Reject stale contact information.
 		const plan = contactSafeMergePreparePlan(
 			backup,
 			primary,
 			duplicate
 		);
 
-		//Only conflict-free merges are supported here.
+		// Only conflict-free merges are supported here.
 		if (plan.hasBlockers) {
 			throw new Error(
 				"Merge contains fields requiring manual resolution."
 			);
 		}
 
-		//Read the real manual review sheet.
+		// Read the real manual review sheet.
 		const reviewSheet = ss.getSheetByName("Potential_Duplicates");
 
 		if (!reviewSheet || reviewSheet.getLastRow() < 2) {
@@ -743,7 +743,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 
 		const review = matches[0];
 
-		//Both IDs must identify existing Master_Contacts rows.
+		// Both IDs must identify existing Master_Contacts rows.
 		if (contactSafeMergeText(review[1]) !== primaryId ||
 			contactSafeMergeText(review[2]) !== duplicateId) {
 			throw new Error("Review does not identify both contacts.");
@@ -762,7 +762,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			throw new Error("Review metadata does not match backup.");
 		}
 
-		//Locate the saved Merge_History entry.
+		// Locate the saved Merge_History entry.
 		const historySheet = ss.getSheetByName("Merge_History");
 
 		if (!historySheet || historySheet.getLastRow() < 2) {
@@ -790,7 +790,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 
 		const historyEntry = historyMatches[0];
 
-		//Compare approval dates against saved history.
+		// Compare approval dates against saved history.
 		const storedReviewDate = new Date(historyEntry.values[5]);
 
 		if (!Number.isFinite(storedReviewDate.getTime()) ||
@@ -803,7 +803,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			throw new Error("Merge history is not ready.");
 		}
 
-		//Prepare the database row.
+		// Prepare the database row.
 		const master = ss.getSheetByName("Master_Contacts");
 
 		const masterHeaders = [
@@ -823,7 +823,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			"Last Updated"
 		];
 
-		//Do not overwrite spreadsheet formulas.
+		// Do not overwrite spreadsheet formulas.
 		for (const rowNumber of [
 			primary.sheetRow,
 			duplicate.sheetRow
@@ -849,7 +849,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 				return "";
 			}
 
-			//Reject formula-like text.
+			// Reject formula-like text.
 			if (typeof value === "string" && /^[\s]*[=+\-]/.test(value)) {
 				throw new Error("Unsafe formula-like contact value.");
 			}
@@ -861,7 +861,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			return value;
 		});
 
-		//Save the exact values intended for the database row.
+		// Save the exact values intended for the database row.
 		const mergedForHistory = { ...merged };
 
 		for (let index = 0; index < masterHeaders.length; index++) {
@@ -886,7 +886,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			throw new Error("Merged snapshot verification failed.");
 		}
 
-		//Mark the operation as in progress.
+		// Mark the operation as in progress.
 		historySheet.getRange(
 			historyRow,
 			11
@@ -894,7 +894,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 
 		SpreadsheetApp.flush();
 
-		//Update the surviving contact.
+		// Update the surviving contact.
 		master.getRange(
 			primary.sheetRow,
 			1,
@@ -904,7 +904,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 
 		SpreadsheetApp.flush();
 
-		//Verify the written values.
+		// Verify the written values.
 		const written = master.getRange(
 			primary.sheetRow,
 			1,
@@ -933,12 +933,12 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			);
 		}
 
-		//Delete the duplicate after verifying the primary.
+		// Delete the duplicate after verifying the primary.
 		master.deleteRow(duplicate.sheetRow);
 
 		SpreadsheetApp.flush();
 
-		//Verify the surviving contact.
+		// Verify the surviving contact.
 		const surviving = contactSafeMergeReadMasterContact(
 			ss,
 			primaryId
@@ -962,7 +962,7 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
 			);
 		}
 
-		//Mark the merge as completed.
+		// Mark the merge as completed.
 		historySheet.getRange(
 			historyRow,
 			11
@@ -993,14 +993,14 @@ function contactSafeMergeApplyApproved(ss, mergeId) {
  * Do not run on production until integration tests are complete.
  */
 function contactSafeMergeUndo(ss, mergeId) {
-	//Validate the request.
+	// Validate the request.
 	const id = contactSafeMergeText(mergeId);
 
 	if (!ss || !id) {
 		throw new Error("Spreadsheet and Merge ID are required.");
 	}
 
-	//Prevent overlapping script operations.
+	// Prevent overlapping script operations.
 	const lock = LockService.getScriptLock();
 
 	if (!lock.tryLock(30000)) {
@@ -1008,7 +1008,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 	}
 
 	try {
-		//Read the two original contacts from Merge_History.
+		// Read the two original contacts from Merge_History.
 		const backup = contactMergeHistoryReadBackup(ss, id);
 
 		if (!backup ||
@@ -1037,7 +1037,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			13
 		).getValues()[0];
 
-		//Require the exact completed merge and no earlier undo.
+		// Require the exact completed merge and no earlier undo.
 		if (contactSafeMergeText(historyRow[0]) !== id ||
 			contactSafeMergeText(historyRow[1]) !== primaryId ||
 			contactSafeMergeText(historyRow[2]) !== duplicateId ||
@@ -1061,7 +1061,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			throw new Error("Merged snapshot does not match primary contact.");
 		}
 
-		//Validate saved snapshot values before editing the database.
+		// Validate saved snapshot values before editing the database.
 		contactMergeHistorySerializeContact(mergedSnapshot);
 
 		const currentPrimary = contactSafeMergeReadMasterContact(
@@ -1087,7 +1087,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			"Last Updated"
 		];
 
-		//Never overwrite a contact already using the duplicate ID.
+		// Never overwrite a contact already using the duplicate ID.
 		const ids = master.getRange(
 			2,
 			1,
@@ -1099,7 +1099,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			throw new Error("Duplicate contact already exists.");
 		}
 
-		//Compare dates in either Date or serialized ISO form.
+		// Compare dates in either Date or serialized ISO form.
 		function comparableValue(value) {
 			if (Object.prototype.toString.call(value) === "[object Date]") {
 				if (!Number.isFinite(value.getTime())) {
@@ -1112,7 +1112,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			return value;
 		}
 
-		//Stop if the surviving contact was changed after the merge.
+		// Stop if the surviving contact was changed after the merge.
 		for (const header of headers) {
 			if (!Object.prototype.hasOwnProperty.call(mergedSnapshot, header)) {
 				throw new Error("Incomplete merged snapshot: " + header);
@@ -1124,7 +1124,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			}
 		}
 
-		//Do not replace formulas in the surviving contact.
+		// Do not replace formulas in the surviving contact.
 		const formulas = master.getRange(
 			currentPrimary.sheetRow,
 			1,
@@ -1136,7 +1136,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			throw new Error("Cannot undo contact containing formulas.");
 		}
 
-		//Validate and prepare both original rows before changing anything.
+		// Validate and prepare both original rows before changing anything.
 		function restoreValues(record, expectedId) {
 			if (!record ||
 				typeof record !== "object" ||
@@ -1164,12 +1164,12 @@ function contactSafeMergeUndo(ss, mergeId) {
 					throw new Error("Invalid original number: " + header);
 				}
 
-				//Prevent spreadsheet formula injection.
+				// Prevent spreadsheet formula injection.
 				if (typeof value === "string" && /^\s*[=+\-]/.test(value)) {
 					throw new Error("Unsafe original field: " + header);
 				}
 
-				//Restore date types when the current column is a Date.
+				// Restore date types when the current column is a Date.
 				if (header === "Last Updated" &&
 					typeof value === "string" &&
 					/^\d{4}-\d{2}-\d{2}T.*Z$/.test(value) &&
@@ -1196,11 +1196,11 @@ function contactSafeMergeUndo(ss, mergeId) {
 			);
 		}
 
-		//Mark progress before modifying Master_Contacts.
+		// Mark progress before modifying Master_Contacts.
 		history.getRange(backup.rowNumber, 11).setValue("UNDOING");
 		SpreadsheetApp.flush();
 
-		//Restore the deleted record first.
+		// Restore the deleted record first.
 		master.getRange(
 			duplicateRow,
 			1,
@@ -1223,7 +1223,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			}
 		}
 
-		//Restore the primary record to its original values.
+		// Restore the primary record to its original values.
 		master.getRange(
 			currentPrimary.sheetRow,
 			1,
@@ -1262,7 +1262,7 @@ function contactSafeMergeUndo(ss, mergeId) {
 			);
 		}
 
-		//Finish the audit trail only after both records are verified.
+		// Finish the audit trail only after both records are verified.
 		history.getRange(backup.rowNumber, 13).setValue(new Date());
 		history.getRange(backup.rowNumber, 11).setValue("UNDONE");
 		SpreadsheetApp.flush();

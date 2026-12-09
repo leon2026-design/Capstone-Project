@@ -27,19 +27,19 @@ const CONTACT_MERGE_HISTORY_HEADERS = [
  * This function does not modify Master_Contacts.
  */
 function contactMergeHistoryEnsureSheet(ss) {
-	//Require a valid spreadsheet.
+	// Require a valid spreadsheet.
 	if (!ss) {
 		throw new Error("Spreadsheet is required.");
 	}
 
 	let sheet = ss.getSheetByName(CONTACT_MERGE_HISTORY_SHEET);
 
-	//Create the history sheet if it does not exist.
+	// Create the history sheet if it does not exist.
 	if (!sheet) {
 		sheet = ss.insertSheet(CONTACT_MERGE_HISTORY_SHEET);
 	}
 
-	//Add headers to an empty sheet.
+	// Add headers to an empty sheet.
 	if (sheet.getLastRow() === 0) {
 		sheet.getRange(
 			1,
@@ -53,7 +53,7 @@ function contactMergeHistoryEnsureSheet(ss) {
 		return sheet;
 	}
 
-	//Read the existing headers.
+	// Read the existing headers.
 	const actualHeaders = sheet.getRange(
 		1,
 		1,
@@ -61,7 +61,7 @@ function contactMergeHistoryEnsureSheet(ss) {
 		CONTACT_MERGE_HISTORY_HEADERS.length
 	).getDisplayValues()[0];
 
-	//Prevent writing to a sheet with incorrect headers.
+	// Prevent writing to a sheet with incorrect headers.
 	const validHeaders = CONTACT_MERGE_HISTORY_HEADERS.every(
 		(header, index) => actualHeaders[index] === header
 	);
@@ -79,7 +79,7 @@ function contactMergeHistoryEnsureSheet(ss) {
 function contactMergeHistorySafeCell(value) {
 	const text = String(value == null ? "" : value).trim();
 
-	//Prevent spreadsheet formula injection.
+	// Prevent spreadsheet formula injection.
 	if (/^[=+\-@]/.test(text)) {
 		return "'" + text;
 	}
@@ -97,7 +97,7 @@ function contactMergeHistorySerializeContact(contact) {
 		throw new Error("Invalid contact backup.");
 	}
 
-	//Validate every contact field before saving.
+	// Validate every contact field before saving.
 	for (const [field, value] of Object.entries(contact)) {
 		if (value instanceof Date) {
 			if (!Number.isFinite(value.getTime())) {
@@ -126,7 +126,7 @@ function contactMergeHistorySerializeContact(contact) {
  * This function does not update Master_Contacts.
  */
 function contactMergeHistorySaveBackup(ss, snapshot) {
-	//Require a snapshot that has not been persisted.
+	// Require a snapshot that has not been persisted.
 	if (!snapshot ||
 		typeof snapshot !== "object" ||
 		Array.isArray(snapshot) ||
@@ -139,7 +139,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 	const matchId = String(snapshot.matchId || "").trim();
 	const reviewer = String(snapshot.reviewer || "").trim();
 
-	//Validate identifiers and review details.
+	// Validate identifiers and review details.
 	if (!primaryId || !duplicateId || primaryId === duplicateId) {
 		throw new Error("Invalid contact IDs.");
 	}
@@ -158,7 +158,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		throw new Error("Invalid backup creation date.");
 	}
 
-	//Validate both original records.
+	// Validate both original records.
 	if (!snapshot.primaryBefore ||
 		snapshot.primaryBefore["Contact ID"] !== primaryId) {
 		throw new Error("Primary backup ID does not match.");
@@ -177,7 +177,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		snapshot.duplicateBefore
 	);
 
-	//Reject oversized backups before writing.
+	// Reject oversized backups before writing.
 	if (primaryJSON.length > 45000 ||
 		duplicateJSON.length > 45000) {
 		throw new Error("Contact backup exceeds safe cell size.");
@@ -185,7 +185,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 
 	const sheet = contactMergeHistoryEnsureSheet(ss);
 
-	//Prevent saving the same approved match twice.
+	// Prevent saving the same approved match twice.
 	if (sheet.getLastRow() > 1) {
 		const existingMatchIds = sheet.getRange(
 			2,
@@ -201,7 +201,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		}
 	}
 
-	//Create a unique merge identifier.
+	// Create a unique merge identifier.
 	const mergeId = "MG-" + Utilities.getUuid();
 
 	const newRow = [
@@ -220,7 +220,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		""
 	];
 
-	//Expand the sheet if necessary.
+	// Expand the sheet if necessary.
 	const rowNumber = sheet.getLastRow() + 1;
 
 	if (rowNumber > sheet.getMaxRows()) {
@@ -230,7 +230,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		);
 	}
 
-	//Write the backup to Merge_History.
+	// Write the backup to Merge_History.
 	sheet.getRange(
 		rowNumber,
 		1,
@@ -238,7 +238,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		CONTACT_MERGE_HISTORY_HEADERS.length
 	).setValues([newRow]);
 
-	//Read the saved data back for verification.
+	// Read the saved data back for verification.
 	const savedRow = sheet.getRange(
 		rowNumber,
 		1,
@@ -253,7 +253,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
 		throw new Error("Merge backup verification failed.");
 	}
 
-	//Return the saved backup reference.
+	// Return the saved backup reference.
 	return {
 		mergeId: mergeId,
 		rowNumber: rowNumber,
@@ -268,7 +268,7 @@ function contactMergeHistorySaveBackup(ss, snapshot) {
  * This function does not modify Google Sheets.
  */
 function contactMergeHistoryReadBackup(ss, mergeId) {
-	//Validate the merge identifier.
+	// Validate the merge identifier.
 	const id = String(mergeId == null ? "" : mergeId).trim();
 
 	if (!id) {
@@ -277,12 +277,12 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 
 	const sheet = contactMergeHistoryEnsureSheet(ss);
 
-	//Require at least one saved backup.
+	// Require at least one saved backup.
 	if (sheet.getLastRow() < 2) {
 		throw new Error("No merge backups found.");
 	}
 
-	//Read all saved merge records.
+	// Read all saved merge records.
 	const rows = sheet.getRange(
 		2,
 		1,
@@ -292,7 +292,7 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 
 	const matches = [];
 
-	//Find the record matching this Merge ID.
+	// Find the record matching this Merge ID.
 	for (let index = 0; index < rows.length; index++) {
 		if (rows[index][0] === id) {
 			matches.push({
@@ -302,7 +302,7 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 		}
 	}
 
-	//Reject missing or duplicated Merge IDs.
+	// Reject missing or duplicated Merge IDs.
 	if (matches.length !== 1) {
 		throw new Error("Expected exactly one merge backup.");
 	}
@@ -316,13 +316,13 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 	const reviewer = row[4];
 	const status = row[10];
 
-	//Validate the stored identifiers.
+	// Validate the stored identifiers.
 	if (!primaryId || !duplicateId ||
 		primaryId === duplicateId || !matchId || !reviewer) {
 		throw new Error("Invalid merge backup metadata.");
 	}
 
-	//Only recognize expected merge states.
+	// Only recognize expected merge states.
 	const validStatuses = [
 		"BACKUP_SAVED",
 		"MERGED",
@@ -333,7 +333,7 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 		throw new Error("Invalid merge backup status.");
 	}
 
-	//Require both original snapshots.
+	// Require both original snapshots.
 	if (!row[7] || !row[8]) {
 		throw new Error("Missing original contact snapshots.");
 	}
@@ -341,7 +341,7 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 	let primaryBefore;
 	let duplicateBefore;
 
-	//Parse the saved JSON records.
+	// Parse the saved JSON records.
 	try {
 		primaryBefore = JSON.parse(row[7]);
 		duplicateBefore = JSON.parse(row[8]);
@@ -349,17 +349,17 @@ function contactMergeHistoryReadBackup(ss, mergeId) {
 		throw new Error("Invalid merge backup JSON.");
 	}
 
-	//Validate the structure of both backups.
+	// Validate the structure of both backups.
 	contactMergeHistorySerializeContact(primaryBefore);
 	contactMergeHistorySerializeContact(duplicateBefore);
 
-	//Confirm the saved IDs match the original records.
+	// Confirm the saved IDs match the original records.
 	if (primaryBefore["Contact ID"] !== primaryId ||
 		duplicateBefore["Contact ID"] !== duplicateId) {
 		throw new Error("Contact IDs do not match saved backups.");
 	}
 
-	//Return both original records without modifying the sheet.
+	// Return both original records without modifying the sheet.
 	return {
 		mergeId: id,
 		rowNumber: record.rowNumber,

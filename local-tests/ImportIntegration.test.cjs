@@ -7,8 +7,8 @@ const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
 
-//Only Google Sheets and Apps Script services are mocked.
-//The matching and identity modules come from actual project files.
+// Only Google Sheets and Apps Script services are mocked.
+// The matching and identity modules come from actual project files.
 class Sheet {
     constructor(name, rows = []) {
         this.name = name;
@@ -332,7 +332,7 @@ function setup(options = {}) {
         SPREADSHEET_DATA_EXTRACTION: 'SRC'
     });
 
-    //Load actual project source files.
+    // Load actual project source files.
     for (const filename of [
         'ContactMatcher.js',
         'ContactImporter.js',
@@ -353,8 +353,8 @@ function setup(options = {}) {
         );
     }
 
-    //The approved engagement writer is tested separately.
-    //This mock verifies the integration approval boundary.
+    // The approved engagement writer is tested separately.
+    // This mock verifies the integration approval boundary.
     context.djEngagementLinkApproved = (
         book,
         extraction,

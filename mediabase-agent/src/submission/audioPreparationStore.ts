@@ -138,6 +138,7 @@ function validDocument(value: unknown): value is PreparationDocument {
     Array.isArray(document.manifests) && document.manifests.every(isManifest);
 }
 
+// Always verify the content digest. Stores configured with a signing key also require a matching signature.
 function verify(document: PreparationDocument, key?: string): boolean {
   if (digest(unsigned(document)) !== document.contentDigest) return false;
   if (key) {

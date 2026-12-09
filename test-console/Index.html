@@ -114,6 +114,8 @@
       el('menu').focus();
     }
   });
+
+  // Views share one document so switching sections preserves the current report controls.
   function navigate(view) {
     menu(false);
     audioCheck?.abort();

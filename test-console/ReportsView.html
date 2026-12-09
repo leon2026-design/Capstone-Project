@@ -209,6 +209,7 @@ const reports = (() => {
     developer.reportChanged();
   }
 
+  // Manual processing gets progress directly from each batch. Poll between actions when idle or watching a scheduled run.
   async function status(force = false) {
     if (document.hidden || checking || acting || advancing || auto) return;
     const interval = run?.busy || run?.state === 'RUNNING' ? 15000 : 120000;

@@ -3,7 +3,7 @@
  * TFB-135: Potential Duplicate Contact Review
  */
 
-//Potential duplicate contact review.
+// Potential duplicate contact review.
 const POTENTIAL_DUPLICATES_SHEET = "Potential_Duplicates";
 
 const POTENTIAL_DUPLICATES_HEADERS = [
@@ -20,7 +20,7 @@ const POTENTIAL_DUPLICATES_HEADERS = [
 	"Review Date"
 ];
 
-//Create the review sheet if it does not exist.
+// Create the review sheet if it does not exist.
 function contactMatchEnsureReviewSheet(ss) {
 	let sheet = ss.getSheetByName(POTENTIAL_DUPLICATES_SHEET);
 
@@ -34,7 +34,7 @@ function contactMatchEnsureReviewSheet(ss) {
 
 	const currentHeaders = headerRange.getValues()[0];
 
-	//Add headers only when the header row is empty.
+	// Add headers only when the header row is empty.
 	if (currentHeaders.every(value => value === "")) {
 		headerRange.setValues([POTENTIAL_DUPLICATES_HEADERS]);
 		sheet.setFrozenRows(1);
@@ -49,9 +49,9 @@ function contactMatchEnsureReviewSheet(ss) {
 	return sheet;
 }
 
-//Save a possible duplicate for manual review.
+// Save a possible duplicate for manual review.
 function contactMatchSavePotentialDuplicate(ss, existing, incoming, incomingRecordId, matchResult) {
-	//Only save possible matches.
+	// Only save possible matches.
 	if (matchResult.status !== "POSSIBLE_MATCH") {
 		return null;
 	}
@@ -60,12 +60,12 @@ function contactMatchSavePotentialDuplicate(ss, existing, incoming, incomingReco
 	const existingContactId = String(existing["Contact ID"] ?? "").trim();
 	const recordId = String(incomingRecordId ?? "").trim();
 
-	//Both IDs are required to identify a review record.
+	// Both IDs are required to identify a review record.
 	if (!existingContactId || !recordId) {
 		throw new Error("Missing contact ID or incoming record ID.");
 	}
 
-	//Check whether this pair was already reviewed or added.
+	// Check whether this pair was already reviewed or added.
 	const lastRow = sheet.getLastRow();
 
 	if (lastRow > 1) {
@@ -81,17 +81,17 @@ function contactMatchSavePotentialDuplicate(ss, existing, incoming, incomingReco
 		}
 	}
 
-	//Create a unique match ID.
+	// Create a unique match ID.
 	const matchId = "MATCH-" + Utilities.getUuid();
 
-	//Prevent spreadsheet formulas in imported text.
+	// Prevent spreadsheet formulas in imported text.
 	const safeText = value => {
 		const text = String(value ?? "");
 
 		return /^[=+\-@]/.test(text.trimStart()) ? "'" + text : text;
 	};
 
-	//Add a new review record.
+	// Add a new review record.
 	sheet.appendRow([
 		matchId,
 		existingContactId,
@@ -109,7 +109,7 @@ function contactMatchSavePotentialDuplicate(ss, existing, incoming, incomingReco
 	return matchId;
 }
 
-//Save a manual review decision for a potential duplicate.
+// Save a manual review decision for a potential duplicate.
 function contactMatchReviewDuplicate(ss, matchId, decision, reviewer) {
 	const allowedDecisions = [
 		"Confirm Duplicate",
@@ -117,7 +117,7 @@ function contactMatchReviewDuplicate(ss, matchId, decision, reviewer) {
 		"Needs Further Research"
 	];
 
-	//Check the review decision.
+	// Check the review decision.
 	if (!allowedDecisions.includes(decision)) {
 		throw new Error("Invalid review decision.");
 	}
@@ -136,7 +136,7 @@ function contactMatchReviewDuplicate(ss, matchId, decision, reviewer) {
 		throw new Error("Match ID not found.");
 	}
 
-	//Find the matching review record.
+	// Find the matching review record.
 	const records = sheet.getRange(2, 1, lastRow - 1, 9).getValues();
 
 	for (let i = 0; i < records.length; i++) {
@@ -144,8 +144,8 @@ function contactMatchReviewDuplicate(ss, matchId, decision, reviewer) {
 			continue;
 		}
 
-		//Allow another decision after further research.
-		//Do not overwrite final review decisions.
+		// Allow another decision after further research.
+		// Do not overwrite final review decisions.
 		const currentStatus = records[i][8];
 
 		if (
@@ -155,7 +155,7 @@ function contactMatchReviewDuplicate(ss, matchId, decision, reviewer) {
 			throw new Error("This match has already been reviewed.");
 		}
 
-		//Save the decision, reviewer, and review date.
+		// Save the decision, reviewer, and review date.
 		sheet.getRange(i + 2, 9, 1, 3).setValues([
 			[decision, reviewerName, new Date()]
 		]);

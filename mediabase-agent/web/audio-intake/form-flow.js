@@ -76,6 +76,7 @@
     return node;
   }
 
+  // A new selection invalidates the prepared form and the confirmation tied to the previous audio.
   function resetPreview() {
     prepared = null;
     document.getElementById('verification-summary')?.remove();
@@ -410,6 +411,7 @@
     ).join('');
   }
 
+  // Verify the fields and file bytes in the populated preview against the reviewed submission plan.
   async function readActualForm(doc) {
     const form = doc.getElementById('mediabase-form');
     const text = {}, radios = {}, fileInputs = [];

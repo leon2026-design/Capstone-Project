@@ -260,7 +260,7 @@ function setup() {
         }
     });
 
-    //Load the real project implementations.
+    // Load the real project implementations.
     for (const file of [
         'Constants.js',
         'DataExtractor.js',

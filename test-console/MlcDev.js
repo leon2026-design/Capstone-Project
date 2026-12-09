@@ -134,6 +134,7 @@ function mosMlcReviewWorks_(rows) {
     if (badShare || shareHundredths > 10000) issues.push('Review the controlled collection shares and publisher IPIs.');
     if (primary.length !== 1 || primary.some(([,track, artist, isrc]) =>
       !track || !artist || !/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc))) issues.push('Select one reviewed primary recording with a valid ISRC.');
+    // The workbook uses one row per writer. Only the first row carries the work and recording fields.
     const exportRows = issues.length ? [] : writers.map(([,last, first, writerIpi, role, publisher, publisherIpi, share], i) => {
       const [,track, artist, isrc, label] = primary[0];
       return [i ? '' : title, '', i ? '' : id, i ? '' : iswc, '', '',

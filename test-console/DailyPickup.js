@@ -310,6 +310,7 @@ function mosPickupBatch_(event) {
       p.setProperty(MOS_PICKUP.status, 'Pickup queue complete.');
       return {idle: true, daily: p.getProperty(MOS_PICKUP.clock)};
     }
+    // Schedule a fallback before releasing the lock. On completion the worker sets the next delay.
     return {job, recovery: mosPickupSchedule_(8)};
   });
   if (!work) return;

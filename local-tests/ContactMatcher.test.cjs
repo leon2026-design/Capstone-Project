@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-//Load the actual ContactMatcher.js code.
+// Load the actual ContactMatcher.js code.
 const filePath = path.join(__dirname, "../ContactMatcher.js");
 const code = fs.readFileSync(filePath, "utf8");
 const context = {};
@@ -13,7 +13,7 @@ vm.runInNewContext(code, context);
 
 const { contactMatchClassify } = context;
 
-//Create a contact with default empty fields.
+// Create a contact with default empty fields.
 function makeContact(fields = {}) {
   return {
     "Name / DJ Alias": "",
@@ -31,7 +31,7 @@ function makeContact(fields = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run a test and display the result.
+// Run a test and display the result.
 function test(name, expected, existing, incoming) {
   try {
     const result = contactMatchClassify(existing, incoming);
@@ -47,7 +47,7 @@ function test(name, expected, existing, incoming) {
   }
 }
 
-//Test 1: Same email with different capitalization.
+// Test 1: Same email with different capitalization.
 test(
   "Exact email match",
   "EXACT_MATCH",
@@ -55,7 +55,7 @@ test(
   makeContact({ Email: "john@gmail.com" })
 );
 
-//Test 2: Same social media account.
+// Test 2: Same social media account.
 test(
   "Exact social media match",
   "EXACT_MATCH",
@@ -63,7 +63,7 @@ test(
   makeContact({ "Social Accounts": "instagram.com/john" })
 );
 
-//Test 3: Same name and station, different emails.
+// Test 3: Same name and station, different emails.
 test(
   "Same name and station",
   "POSSIBLE_MATCH",
@@ -79,7 +79,7 @@ test(
   })
 );
 
-//Test 4: Same name and geographic location.
+// Test 4: Same name and geographic location.
 test(
   "Same name and location",
   "POSSIBLE_MATCH",
@@ -95,7 +95,7 @@ test(
   })
 );
 
-//Test 5: Phone number alone is insufficient.
+// Test 5: Phone number alone is insufficient.
 test(
   "Phone number only",
   "NO_MATCH",
@@ -103,7 +103,7 @@ test(
   makeContact({ Phone: "6141234567" })
 );
 
-//Test 6: Same email but conflicting names.
+// Test 6: Same email but conflicting names.
 test(
   "Email match with name conflict",
   "POSSIBLE_MATCH",
@@ -117,7 +117,7 @@ test(
   })
 );
 
-//Test 7: Completely different contacts.
+// Test 7: Completely different contacts.
 test(
   "Different individuals",
   "NO_MATCH",
@@ -131,7 +131,7 @@ test(
   })
 );
 
-//Test 8: Multiple emails belonging to one contact.
+// Test 8: Multiple emails belonging to one contact.
 test(
   "Multiple email addresses",
   "EXACT_MATCH",
@@ -143,7 +143,7 @@ test(
   })
 );
 
-//Test 9: Similar names at the same radio station.
+// Test 9: Similar names at the same radio station.
 test(
 	"Nickname match with same station",
 	"POSSIBLE_MATCH",
@@ -159,7 +159,7 @@ test(
 	})
 );
 
-//Test 10: Same name without other matching evidence.
+// Test 10: Same name without other matching evidence.
 test(
 	"Same name only",
 	"NO_MATCH",
@@ -174,7 +174,7 @@ test(
 );
 
 
-//Test match score calculations.
+// Test match score calculations.
 function testScore(name, expectedScore, existing, incoming) {
 	try {
 		const result = contactMatchClassify(existing, incoming);
@@ -190,7 +190,7 @@ function testScore(name, expectedScore, existing, incoming) {
 	}
 }
 
-//Test 11: Email + Name and Station + Phone = 90.
+// Test 11: Email + Name and Station + Phone = 90.
 testScore(
 	"Match score with multiple fields",
 	90,
@@ -208,7 +208,7 @@ testScore(
 	})
 );
 
-//Test 12: Nickname + Station = 30.
+// Test 12: Nickname + Station = 30.
 testScore(
 	"Nickname match score",
 	30,
@@ -222,7 +222,7 @@ testScore(
 	})
 );
 
-//Test 13: Phone only = 10.
+// Test 13: Phone only = 10.
 testScore(
 	"Phone only match score",
 	10,
@@ -235,7 +235,7 @@ testScore(
 );
 
 
-//Test 14: Same email with conflicting phone numbers.
+// Test 14: Same email with conflicting phone numbers.
 test(
 	"Email match with phone conflict",
 	"POSSIBLE_MATCH",
@@ -251,7 +251,7 @@ test(
 	})
 );
 
-//Test 15: Same phone number with different formatting.
+// Test 15: Same phone number with different formatting.
 test(
 	"Phone number formatting",
 	"EXACT_MATCH",
@@ -267,7 +267,7 @@ test(
 	})
 );
 
-//Test 16: Same social account with different URL formatting.
+// Test 16: Same social account with different URL formatting.
 test(
 	"Social account URL formatting",
 	"EXACT_MATCH",
@@ -282,7 +282,7 @@ test(
 );
 
 
-//Test 17: A shared office email should require human review.
+// Test 17: A shared office email should require human review.
 test(
 	"Shared office email",
 	"POSSIBLE_MATCH",
@@ -299,7 +299,7 @@ test(
 
 
 
-//Print the test summary.
+// Print the test summary.
 console.log("\n========== TEST RESULTS ==========");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

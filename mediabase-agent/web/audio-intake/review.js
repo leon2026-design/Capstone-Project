@@ -90,6 +90,7 @@
       }
     }
 
+    // A shared ISRC groups files for comparison. Conflicting tags or durations still need human review.
     for (const [isrc, group] of groups) {
       if (group.length < 2) continue;
 

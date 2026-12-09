@@ -12,7 +12,7 @@
  */
 
 const DJ_ENRICHMENT_LIVE_LEASE = "MA06_ENRICHMENT_LEASE";
-// Longer than the 6-minute Apps Script limit, so an expired lease's execution has ended.
+// After seven minutes another run can claim the lease, even if the previous worker is still running.
 const DJ_ENRICHMENT_LIVE_LEASE_MS = 7 * 60 * 1000;
 const DJ_ENRICHMENT_LIVE_DEFAULT_PLATFORMS = "INSTAGRAM,TIKTOK,FACEBOOK,X,YOUTUBE,MIXCLOUD,SOUNDCLOUD,WEBSITE,RADIO_DIRECTORY,BUSINESS_EMAIL";
 const DJ_ENRICHMENT_RUN_LOG_SHEET = "DJ_Enrichment_Run_Log";
@@ -65,7 +65,7 @@ function djEnrichmentLiveLease_(lease) {
 
 /**
  * Researches a small batch of actionable contacts, resuming unfinished jobs first.
- * Run it from the editor or a time-driven trigger; overlapping executions are skipped.
+ * Editor and timer calls skip this batch while another worker holds an unexpired lease.
  */
 function runDJEnrichmentLive(options) {
 	// Scheduled callers supply an automatic cohort without changing benchmark settings.
@@ -91,7 +91,7 @@ function runDJEnrichmentLive(options) {
 			platforms: settings.platforms, deadline: researchDeadline,
 			disableCache: props.getProperty("MA_R1_DISABLE_CACHE") === "true"
 		});
-		// With the lease held, PROCESSING jobs belong to an execution that already ended.
+		// Return in-scope PROCESSING rows to the queue before allowing new provider calls.
 		djEnrichmentResume(ss, [provider], { maxProviderRequests: 0, acceptJob: allowed ? inScope : undefined });
 		const queued = () => djEnrichmentReadTable(ss, DJ_ENRICHMENT_JOB_SHEET, DJ_ENRICHMENT_JOB_HEADERS)
 			.rows.filter(row => row[5] === "QUEUED" && inScope(row)).length;
@@ -114,7 +114,7 @@ function runDJEnrichmentLive(options) {
 			.rows.filter(row => row[5] === "QUEUED" && inScope(row));
 		const seenContacts = new Set();
 		const completedJobs = new Set();
-		// A request may take its full timeout, so stop starting new ones well before the 6-minute limit.
+		// Reserve a full request timeout for the final call started within this batch.
 		const config = djEnrichmentOpenAIConfig_();
 		// Each inspected page can involve two 20-second fetches (one same-site redirect).
 		const networkReserveMs = config.timeoutSeconds * 1000;
@@ -177,8 +177,7 @@ function runDJEnrichmentLive(options) {
 }
 
 function djEnrichmentLiveResearchDeadline_(started, budgetMs) {
-	// Finish network activity before persistence, logs and lease cleanup. Also leave
-	// 30 seconds beyond the largest configurable budget before Google's 6-minute limit.
+	// Reserve the last 30 seconds of the capped budget for saving results and releasing the lease.
 	return started + Math.min(budgetMs, 330000) - 30000;
 }
 

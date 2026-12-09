@@ -57,7 +57,7 @@ const HISTORY_HEADERS = [
 	"Undo At"
 ];
 
-//Create a mock Google Sheet.
+// Create a mock Google Sheet.
 function makeSheet(initialRows) {
 	const rows = initialRows.map(row => [...row]);
 
@@ -158,7 +158,7 @@ function makeSheet(initialRows) {
 	return sheet;
 }
 
-//Create a contact in database column order.
+// Create a contact in database column order.
 function contactRow(id, overrides = {}) {
 	const contact = {
 		"Contact ID": id,
@@ -181,7 +181,7 @@ function contactRow(id, overrides = {}) {
 	return HEADERS.map(header => contact[header]);
 }
 
-//Prepare a complete mock merge environment.
+// Prepare a complete mock merge environment.
 function fixture(options = {}) {
 	const date = new Date("2026-11-04T18:00:00.000Z");
 
@@ -243,7 +243,7 @@ function fixture(options = {}) {
 		}
 	};
 
-	//Mock Google Apps Script services.
+	// Mock Google Apps Script services.
 	const context = vm.createContext({
 		Date,
 		console,
@@ -262,7 +262,7 @@ function fixture(options = {}) {
 		}
 	});
 
-	//Load both existing project files.
+	// Load both existing project files.
 	for (const file of [
 		"ContactMergeHistory.js",
 		"ContactSafeMerge.js"
@@ -295,7 +295,7 @@ function fixture(options = {}) {
 		"Review Date": date
 	};
 
-	//Save a real backup using the project function.
+	// Save a real backup using the project function.
 	const snapshot = fn("contactSafeMergeCreateSnapshot")(
 		primary,
 		duplicate,
@@ -321,7 +321,7 @@ function fixture(options = {}) {
 let passed = 0;
 let failed = 0;
 
-//Run one test.
+// Run one test.
 function test(name, callback) {
 	try {
 		callback();
@@ -334,7 +334,7 @@ function test(name, callback) {
 	}
 }
 
-//Test 1: Apply a successful approved merge.
+// Test 1: Apply a successful approved merge.
 test("Merge two approved matching contacts", () => {
 	const x = fixture();
 
@@ -356,7 +356,7 @@ test("Merge two approved matching contacts", () => {
 	assert.equal(x.lock.locked, false);
 });
 
-//Test 2: Reject repeated merges.
+// Test 2: Reject repeated merges.
 test("Reject a second merge attempt", () => {
 	const x = fixture();
 
@@ -369,7 +369,7 @@ test("Reject a second merge attempt", () => {
 	assert.equal(x.master.deleteCount, 1);
 });
 
-//Test 3: Reject data changed after backup.
+// Test 3: Reject data changed after backup.
 test("Reject a changed contact after backup", () => {
 	const x = fixture();
 
@@ -384,7 +384,7 @@ test("Reject a changed contact after backup", () => {
 	assert.equal(x.history.rows[1][10], "BACKUP_SAVED");
 });
 
-//Test 4: Stop when field approval is required.
+// Test 4: Stop when field approval is required.
 test("Reject additional email requiring field review", () => {
 	const x = fixture({
 		duplicate: {
@@ -401,7 +401,7 @@ test("Reject additional email requiring field review", () => {
 	assert.equal(x.history.rows[1][10], "BACKUP_SAVED");
 });
 
-//Test 5: Reject revoked approval.
+// Test 5: Reject revoked approval.
 test("Reject revoked human approval", () => {
 	const x = fixture();
 
@@ -415,7 +415,7 @@ test("Reject revoked human approval", () => {
 	assert.equal(x.master.deleteCount, 0);
 });
 
-//Test 6: Reject imported report row IDs.
+// Test 6: Reject imported report row IDs.
 test("Reject non-contact Incoming Record ID", () => {
 	const x = fixture();
 
@@ -429,7 +429,7 @@ test("Reject non-contact Incoming Record ID", () => {
 	assert.equal(x.master.deleteCount, 0);
 });
 
-//Test 7: Prevent overwriting formulas.
+// Test 7: Prevent overwriting formulas.
 test("Reject a contact row containing formulas", () => {
 	const x = fixture();
 
@@ -443,7 +443,7 @@ test("Reject a contact row containing formulas", () => {
 	assert.equal(x.master.deleteCount, 0);
 });
 
-//Test 8: Detect interrupted merge operations.
+// Test 8: Detect interrupted merge operations.
 test("Mark interrupted merge APPLYING without false success", () => {
 	const x = fixture();
 
@@ -466,7 +466,7 @@ test("Mark interrupted merge APPLYING without false success", () => {
  * Run only against mock spreadsheet data.
  */
 
-//Test 9: Restore both original contacts.
+// Test 9: Restore both original contacts.
 test("Undo a completed merge", () => {
 	const x = fixture();
 
@@ -489,7 +489,7 @@ test("Undo a completed merge", () => {
 	assert.equal(x.lock.locked, false);
 });
 
-//Test 10: Reject undo twice.
+// Test 10: Reject undo twice.
 test("Reject repeated undo", () => {
 	const x = fixture();
 
@@ -504,7 +504,7 @@ test("Reject repeated undo", () => {
 	assert.equal(x.history.rows[1][10], "UNDONE");
 });
 
-//Test 11: Protect new changes after merging.
+// Test 11: Protect new changes after merging.
 test("Reject undo when contact changed after merge", () => {
 	const x = fixture();
 
@@ -521,7 +521,7 @@ test("Reject undo when contact changed after merge", () => {
 	assert.equal(x.history.rows[1][10], "MERGED");
 });
 
-//Test 12: Prevent duplicate Contact IDs.
+// Test 12: Prevent duplicate Contact IDs.
 test("Reject undo when duplicate ID already exists", () => {
 	const x = fixture();
 
@@ -537,7 +537,7 @@ test("Reject undo when duplicate ID already exists", () => {
 	assert.equal(x.history.rows[1][10], "MERGED");
 });
 
-//Test 13: Protect spreadsheet formulas.
+// Test 13: Protect spreadsheet formulas.
 test("Reject undo when primary contains formulas", () => {
 	const x = fixture();
 
@@ -554,7 +554,7 @@ test("Reject undo when primary contains formulas", () => {
 	assert.equal(x.master.rows.length, 2);
 });
 
-//Test 14: Detect interrupted restoration.
+// Test 14: Detect interrupted restoration.
 test("Detect interrupted undo without false success", () => {
 	const x = fixture();
 
@@ -562,7 +562,7 @@ test("Detect interrupted undo without false success", () => {
 
 	const originalGetRange = x.master.getRange.bind(x.master);
 
-	//Simulate failure while restoring the deleted contact.
+	// Simulate failure while restoring the deleted contact.
 	x.master.getRange = function(...args) {
 		const range = originalGetRange(...args);
 
@@ -593,7 +593,7 @@ test("Detect interrupted undo without false success", () => {
 	assert.equal(x.lock.locked, false);
 });
 
-//Display final results.
+// Display final results.
 console.log("\nContactSafeMergeApply Test Results");
 console.log("Passed: " + passed);
 console.log("Failed: " + failed);

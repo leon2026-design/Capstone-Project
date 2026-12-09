@@ -37,7 +37,12 @@
 </section>
 <script>
 const mlc = (() => {
-  const labels = {NEW_CONFIRMED: 'New confirmed', EXISTING: 'Existing', AMBIGUOUS: 'Ambiguous', LOOKUP_ERROR: 'Search unavailable'};
+  const labels = {
+    NEW_CONFIRMED: 'New confirmed',
+    EXISTING: 'Existing',
+    AMBIGUOUS: 'Ambiguous',
+    LOOKUP_ERROR: 'Search unavailable'
+  };
   let pending = false, exportCount = 0;
 
   function render(data) {
@@ -74,6 +79,7 @@ const mlc = (() => {
       recordings.dataset.label = 'Recordings';
       recordings.textContent = work.recordingCount;
       if (eligible) ready++;
+      // The workbook limit counts writer rows. One eligible work can use several.
       exportCount += work.exportRows.length;
     }
     el('count').textContent = ready + ' of ' + data.works.length + ' works ready · ' + exportCount + ' workbook rows.' +
